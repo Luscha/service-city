@@ -1,0 +1,43 @@
+{
+  "name": "service-city",
+  "version": "1.0.0",
+  "description": "Service City: a Tempo service graph as a living low-poly 3D city (three.js core, demo app and CC0 assets)",
+  "license": "AGPL-3.0-or-later",
+  "author": "mroggia",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Luscha/service-city.git"
+  },
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "node tools/preview/shoot.mjs",
+    "preview:app": "vite preview",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit",
+    "shots": "node tools/shots.mjs",
+    "gen:models": "node tools/gen-models.mjs",
+    "catalog": "node tools/catalog.mjs",
+    "fix:nature": "node tools/fix-nature-kit.mjs",
+    "shots:auto": "node tools/shots-auto.mjs",
+    "shots:grafana": "node tools/grafana-shots.mjs",
+    "manifest": "node tools/asset-manifest.mjs",
+    "media": "node tools/media.mjs"
+  },
+  "devDependencies": {
+    "@gltf-transform/core": "^4.5.1",
+    "@gltf-transform/extensions": "^4.5.1",
+    "@gltf-transform/functions": "^4.5.1",
+    "@types/three": "^0.187.0",
+    "lil-gui": "^0.21.0",
+    "playwright": "^1.65.2",
+    "three": "^0.187.0",
+    "three-bvh-csg": "^0.0.19",
+    "three-mesh-bvh": "^0.10.1",
+    "typescript": "^5.9.3",
+    "vite": "^8.4.2",
+    "vitest": "^5.1.2"
+  },
+  "private": true,
+  "type": "module"
+}

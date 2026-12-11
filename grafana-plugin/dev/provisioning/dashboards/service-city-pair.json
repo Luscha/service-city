@@ -1,0 +1,229 @@
+{
+  "uid": "service-city-pair",
+  "title": "Service City: two panels",
+  "tags": [
+    "service-city"
+  ],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "version": 1,
+  "editable": true,
+  "time": {
+    "from": "now-1h",
+    "to": "now"
+  },
+  "refresh": "1m",
+  "templating": {
+    "list": [
+      {
+        "name": "service",
+        "type": "textbox",
+        "label": "Service",
+        "query": "raw-writer",
+        "current": {
+          "text": "raw-writer",
+          "value": "raw-writer"
+        },
+        "hide": 0
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1,
+      "type": "luscha-servicecity-panel",
+      "title": "Custom rules \u00b7 names + RED",
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 12,
+        "h": 16
+      },
+      "datasource": {
+        "type": "datasource",
+        "uid": "-- Mixed --"
+      },
+      "targets": [
+        {
+          "refId": "rate",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus-devscw"
+          },
+          "expr": "sum by (service, service_namespace, k8s_namespace_name) (rate(traces_spanmetrics_calls_total{span_kind=~\"SPAN_KIND_SERVER|SPAN_KIND_CONSUMER\"}[$__range]))",
+          "instant": true,
+          "range": false,
+          "format": "table",
+          "legendFormat": ""
+        },
+        {
+          "refId": "errors",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus-devscw"
+          },
+          "expr": "sum by (service) (rate(traces_spanmetrics_calls_total{span_kind=~\"SPAN_KIND_SERVER|SPAN_KIND_CONSUMER\", status_code=\"STATUS_CODE_ERROR\"}[$__range]))",
+          "instant": true,
+          "range": false,
+          "format": "table",
+          "legendFormat": ""
+        },
+        {
+          "refId": "p95",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus-devscw"
+          },
+          "expr": "histogram_quantile(0.95, sum by (service, le) (rate(traces_spanmetrics_latency_bucket{span_kind=~\"SPAN_KIND_SERVER|SPAN_KIND_CONSUMER\"}[$__range])))",
+          "instant": true,
+          "range": false,
+          "format": "table",
+          "legendFormat": ""
+        },
+        {
+          "refId": "edges",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus-devscw"
+          },
+          "expr": "sum by (client, server, connection_type) (rate(traces_service_graph_request_total[$__range]))",
+          "instant": true,
+          "range": false,
+          "format": "table",
+          "legendFormat": ""
+        },
+        {
+          "refId": "edgeErrors",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus-devscw"
+          },
+          "expr": "sum by (client, server, connection_type) (rate(traces_service_graph_request_failed_total[$__range]))",
+          "instant": true,
+          "range": false,
+          "format": "table",
+          "legendFormat": ""
+        },
+        {
+          "refId": "traces",
+          "datasource": {
+            "type": "tempo",
+            "uid": "tempo-devscw"
+          },
+          "queryType": "traceql",
+          "query": "{}",
+          "limit": 50,
+          "tableType": "traces"
+        }
+      ],
+      "options": {
+        "rulesPreset": "custom",
+        "rules": "[{\"match\":\"^mongo-\",\"district\":\"storage\",\"style\":\"industrial\",\"kind\":\"database\"},{\"match\":\".*\",\"onlyKind\":\"database\",\"district\":\"storage\",\"style\":\"industrial\",\"kind\":\"database\"},{\"match\":\"^(router|raw-writer(-\\\\d+)?|raw-data-bridge)$\",\"district\":\"core\",\"style\":\"downtown\",\"kind\":\"auto\",\"latencyBaselineMs\":500},{\"match\":\"^odh-iam$\",\"district\":\"identity\",\"style\":\"downtown\",\"kind\":\"gateway\"},{\"match\":\"^opendatahub-catalog-\",\"district\":\"catalog\",\"style\":\"commercial\",\"kind\":\"api\"},{\"match\":\"^dc-\",\"district\":\"collectors\",\"style\":\"industrial\",\"kind\":\"collector\",\"latencyBaselineMs\":60000},{\"match\":\"^tr-\",\"district\":\"transformers\",\"style\":\"residential\",\"kind\":\"api\",\"latencyBaselineMs\":60000},{\"match\":\"^el-\",\"district\":\"transformers\",\"style\":\"residential\",\"kind\":\"api\",\"latencyBaselineMs\":60000},{\"match\":\".*\",\"district\":\"apps\",\"style\":\"commercial\",\"kind\":\"auto\"}]",
+        "tracesDatasource": "tempo-devscw",
+        "metricsDatasource": "prometheus-devscw",
+        "labels": "red",
+        "serviceVariable": "service"
+      }
+    },
+    {
+      "id": 2,
+      "type": "luscha-servicecity-panel",
+      "title": "Generic preset \u00b7 auto camera",
+      "gridPos": {
+        "x": 12,
+        "y": 0,
+        "w": 12,
+        "h": 16
+      },
+      "datasource": {
+        "type": "datasource",
+        "uid": "-- Mixed --"
+      },
+      "targets": [
+        {
+          "refId": "rate",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus-devscw"
+          },
+          "expr": "sum by (service, service_namespace, k8s_namespace_name) (rate(traces_spanmetrics_calls_total{span_kind=~\"SPAN_KIND_SERVER|SPAN_KIND_CONSUMER\"}[$__range]))",
+          "instant": true,
+          "range": false,
+          "format": "table",
+          "legendFormat": ""
+        },
+        {
+          "refId": "errors",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus-devscw"
+          },
+          "expr": "sum by (service) (rate(traces_spanmetrics_calls_total{span_kind=~\"SPAN_KIND_SERVER|SPAN_KIND_CONSUMER\", status_code=\"STATUS_CODE_ERROR\"}[$__range]))",
+          "instant": true,
+          "range": false,
+          "format": "table",
+          "legendFormat": ""
+        },
+        {
+          "refId": "p95",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus-devscw"
+          },
+          "expr": "histogram_quantile(0.95, sum by (service, le) (rate(traces_spanmetrics_latency_bucket{span_kind=~\"SPAN_KIND_SERVER|SPAN_KIND_CONSUMER\"}[$__range])))",
+          "instant": true,
+          "range": false,
+          "format": "table",
+          "legendFormat": ""
+        },
+        {
+          "refId": "edges",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus-devscw"
+          },
+          "expr": "sum by (client, server, connection_type) (rate(traces_service_graph_request_total[$__range]))",
+          "instant": true,
+          "range": false,
+          "format": "table",
+          "legendFormat": ""
+        },
+        {
+          "refId": "edgeErrors",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus-devscw"
+          },
+          "expr": "sum by (client, server, connection_type) (rate(traces_service_graph_request_failed_total[$__range]))",
+          "instant": true,
+          "range": false,
+          "format": "table",
+          "legendFormat": ""
+        },
+        {
+          "refId": "traces",
+          "datasource": {
+            "type": "tempo",
+            "uid": "tempo-devscw"
+          },
+          "queryType": "traceql",
+          "query": "{}",
+          "limit": 50,
+          "tableType": "traces"
+        }
+      ],
+      "options": {
+        "rulesPreset": "generic",
+        "tracesDatasource": "tempo-devscw",
+        "metricsDatasource": "prometheus-devscw",
+        "labels": "incidents",
+        "serviceVariable": "service",
+        "autoCamera": true,
+        "autoResume": 15
+      }
+    }
+  ],
+  "annotations": {
+    "list": []
+  }
+}

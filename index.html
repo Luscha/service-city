@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Service City</title>
+    <style>
+      html, body { margin: 0; height: 100%; overflow: hidden; background: #cfe3f0; font-family: system-ui, sans-serif; }
+      #city { position: fixed; inset: 0; }
+      #tip { position: fixed; pointer-events: none; padding: 6px 9px; border-radius: 6px; background: rgba(28, 34, 48, 0.85);
+             color: #f2f4f8; font-size: 12px; line-height: 1.35; display: none; white-space: nowrap; }
+      #stats { position: fixed; left: 8px; bottom: 8px; color: #24304a; font: 11px ui-monospace, monospace; opacity: 0.75; }
+    </style>
+  </head>
+  <body>
+    <div id="city"></div>
+    <div id="tip"></div>
+    <div id="stats"></div>
+    <script type="module" src="/src/app/main.ts"></script>
+  </body>
+</html>

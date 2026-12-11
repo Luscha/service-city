@@ -1,0 +1,73 @@
+[
+  {
+    "match": "^mongo-",
+    "district": "storage",
+    "style": "industrial",
+    "kind": "database"
+  },
+  {
+    "match": "^(mongodb(-arbiter)?)$",
+    "district": "storage",
+    "style": "industrial",
+    "kind": "database"
+  },
+  {
+    "match": "^(rabbitmq|mosquitto)$",
+    "district": "storage",
+    "style": "industrial",
+    "kind": "gateway"
+  },
+  {
+    "match": ".*",
+    "onlyKind": "database",
+    "district": "storage",
+    "style": "industrial",
+    "kind": "database"
+  },
+  {
+    "match": "^(router|raw-writer(-\\d+)?|raw-data-bridge)$",
+    "district": "core",
+    "style": "downtown",
+    "kind": "auto",
+    "latencyBaselineMs": 500
+  },
+  {
+    "match": "^odh-iam$",
+    "district": "identity",
+    "style": "downtown",
+    "kind": "gateway"
+  },
+  {
+    "match": "^opendatahub-catalog-",
+    "district": "catalog",
+    "style": "commercial",
+    "kind": "api"
+  },
+  {
+    "match": "^dc-",
+    "district": "collectors",
+    "style": "industrial",
+    "kind": "collector",
+    "latencyBaselineMs": 60000
+  },
+  {
+    "match": "^tr-",
+    "district": "transformers",
+    "style": "residential",
+    "kind": "api",
+    "latencyBaselineMs": 60000
+  },
+  {
+    "match": "^el-",
+    "district": "transformers",
+    "style": "residential",
+    "kind": "api",
+    "latencyBaselineMs": 60000
+  },
+  {
+    "match": ".*",
+    "district": "apps",
+    "style": "commercial",
+    "kind": "auto"
+  }
+]

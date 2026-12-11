@@ -1,0 +1,81 @@
+{
+  "$schema": "https://raw.githubusercontent.com/grafana/grafana/main/docs/sources/developers/plugins/plugin.schema.json",
+  "type": "panel",
+  "name": "Service City",
+  "id": "luscha-servicecity-panel",
+  "info": {
+    "keywords": [
+      "tempo",
+      "service graph",
+      "service map",
+      "traces",
+      "RED",
+      "red metrics",
+      "three.js",
+      "3d",
+      "visualization",
+      "observability",
+      "city",
+      "panel",
+      "kubernetes"
+    ],
+    "description": "Draws a Tempo service graph as a living 3D city: services are buildings sized by request rate, and errors and latency set them on fire.",
+    "author": {
+      "name": "mroggia"
+    },
+    "logos": {
+      "small": "img/logo.svg",
+      "large": "img/logo.svg"
+    },
+    "links": [
+      {
+        "name": "Repository",
+        "url": "https://github.com/Luscha/service-city"
+      },
+      {
+        "name": "Issues",
+        "url": "https://github.com/Luscha/service-city/issues"
+      },
+      {
+        "name": "License (AGPL-3.0-or-later)",
+        "url": "https://www.gnu.org/licenses/agpl-3.0.html"
+      }
+    ],
+    "screenshots": [
+      {
+        "name": "Overview",
+        "path": "img/screenshots/overview.jpg"
+      },
+      {
+        "name": "Fire on a failing service",
+        "path": "img/screenshots/fire.jpg"
+      },
+      {
+        "name": "Labels with RED values",
+        "path": "img/screenshots/labels.jpg"
+      },
+      {
+        "name": "Tooltip",
+        "path": "img/screenshots/tooltip.jpg"
+      },
+      {
+        "name": "Workloads without traces",
+        "path": "img/screenshots/no-traces.jpg"
+      },
+      {
+        "name": "Damage stages",
+        "path": "img/screenshots/damage-stages.jpg"
+      },
+      {
+        "name": "Panel options",
+        "path": "img/screenshots/options.jpg"
+      }
+    ],
+    "version": "%VERSION%",
+    "updated": "%TODAY%"
+  },
+  "dependencies": {
+    "grafanaDependency": ">=11.1.0",
+    "plugins": []
+  }
+}

@@ -1,0 +1,222 @@
+{
+  "uid": "service-city",
+  "title": "Service City",
+  "tags": [
+    "service-city"
+  ],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "version": 2,
+  "editable": true,
+  "time": {
+    "from": "now-1h",
+    "to": "now"
+  },
+  "refresh": "1m",
+  "templating": {
+    "list": [
+      {
+        "name": "namespace",
+        "label": "Namespace",
+        "type": "query",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "prometheus-devscw"
+        },
+        "definition": "label_values(kube_deployment_spec_replicas, namespace)",
+        "query": {
+          "query": "label_values(kube_deployment_spec_replicas, namespace)",
+          "refId": "PrometheusVariableQueryEditor-VariableQuery"
+        },
+        "refresh": 1,
+        "multi": true,
+        "includeAll": true,
+        "allValue": ".*",
+        "sort": 1,
+        "hide": 0,
+        "current": {
+          "selected": true,
+          "text": [
+            "collector",
+            "core"
+          ],
+          "value": [
+            "collector",
+            "core"
+          ]
+        },
+        "options": []
+      },
+      {
+        "name": "service",
+        "type": "textbox",
+        "label": "Service",
+        "query": "raw-writer",
+        "current": {
+          "text": "raw-writer",
+          "value": "raw-writer"
+        },
+        "hide": 0
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1,
+      "type": "luscha-servicecity-panel",
+      "title": "Service City",
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 24,
+        "h": 19
+      },
+      "datasource": {
+        "type": "datasource",
+        "uid": "-- Mixed --"
+      },
+      "targets": [
+        {
+          "refId": "rate",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus-devscw"
+          },
+          "expr": "sum by (service, service_namespace, k8s_namespace_name) (rate(traces_spanmetrics_calls_total{span_kind=~\"SPAN_KIND_SERVER|SPAN_KIND_CONSUMER\"}[$__range]))",
+          "instant": true,
+          "range": false,
+          "format": "table",
+          "legendFormat": ""
+        },
+        {
+          "refId": "errors",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus-devscw"
+          },
+          "expr": "sum by (service) (rate(traces_spanmetrics_calls_total{span_kind=~\"SPAN_KIND_SERVER|SPAN_KIND_CONSUMER\", status_code=\"STATUS_CODE_ERROR\"}[$__range]))",
+          "instant": true,
+          "range": false,
+          "format": "table",
+          "legendFormat": ""
+        },
+        {
+          "refId": "p95",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus-devscw"
+          },
+          "expr": "histogram_quantile(0.95, sum by (service, le) (rate(traces_spanmetrics_latency_bucket{span_kind=~\"SPAN_KIND_SERVER|SPAN_KIND_CONSUMER\"}[$__range])))",
+          "instant": true,
+          "range": false,
+          "format": "table",
+          "legendFormat": ""
+        },
+        {
+          "refId": "edges",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus-devscw"
+          },
+          "expr": "sum by (client, server, connection_type) (rate(traces_service_graph_request_total[$__range]))",
+          "instant": true,
+          "range": false,
+          "format": "table",
+          "legendFormat": ""
+        },
+        {
+          "refId": "edgeErrors",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus-devscw"
+          },
+          "expr": "sum by (client, server, connection_type) (rate(traces_service_graph_request_failed_total[$__range]))",
+          "instant": true,
+          "range": false,
+          "format": "table",
+          "legendFormat": ""
+        },
+        {
+          "refId": "traces",
+          "datasource": {
+            "type": "tempo",
+            "uid": "tempo-devscw"
+          },
+          "queryType": "traceql",
+          "query": "{}",
+          "limit": 50,
+          "tableType": "traces"
+        },
+        {
+          "refId": "inventory",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus-devscw"
+          },
+          "expr": "max by (namespace, service) (\n  label_replace(kube_deployment_spec_replicas{namespace=~\"$namespace\"}, \"service\", \"$1\", \"deployment\", \"(.*)\")\n  or label_replace(kube_statefulset_replicas{namespace=~\"$namespace\"}, \"service\", \"$1\", \"statefulset\", \"(.*)\")\n  or label_replace(kube_cronjob_info{namespace=~\"$namespace\"}, \"service\", \"$1\", \"cronjob\", \"(.*)\")\n)",
+          "instant": true,
+          "range": false,
+          "format": "table",
+          "legendFormat": ""
+        },
+        {
+          "refId": "inventoryTraces",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus-devscw"
+          },
+          "expr": "count by (service) (last_over_time(traces_spanmetrics_calls_total[1d]))",
+          "instant": true,
+          "range": false,
+          "format": "table",
+          "legendFormat": ""
+        }
+      ],
+      "options": {
+        "rulesPreset": "custom",
+        "rules": "[{\"match\": \"^mongo-\", \"district\": \"storage\", \"style\": \"industrial\", \"kind\": \"database\"}, {\"match\": \"^(mongodb(-arbiter)?)$\", \"district\": \"storage\", \"style\": \"industrial\", \"kind\": \"database\"}, {\"match\": \"^(rabbitmq|mosquitto)$\", \"district\": \"storage\", \"style\": \"industrial\", \"kind\": \"gateway\"}, {\"match\": \".*\", \"onlyKind\": \"database\", \"district\": \"storage\", \"style\": \"industrial\", \"kind\": \"database\"}, {\"match\": \"^(router|raw-writer(-\\\\d+)?|raw-data-bridge)$\", \"district\": \"core\", \"style\": \"downtown\", \"kind\": \"auto\", \"latencyBaselineMs\": 500}, {\"match\": \"^odh-iam$\", \"district\": \"identity\", \"style\": \"downtown\", \"kind\": \"gateway\"}, {\"match\": \"^opendatahub-catalog-\", \"district\": \"catalog\", \"style\": \"commercial\", \"kind\": \"api\"}, {\"match\": \"^dc-\", \"district\": \"collectors\", \"style\": \"industrial\", \"kind\": \"collector\", \"latencyBaselineMs\": 60000}, {\"match\": \"^tr-\", \"district\": \"transformers\", \"style\": \"residential\", \"kind\": \"api\", \"latencyBaselineMs\": 60000}, {\"match\": \"^el-\", \"district\": \"transformers\", \"style\": \"residential\", \"kind\": \"api\", \"latencyBaselineMs\": 60000}, {\"match\": \".*\", \"district\": \"apps\", \"style\": \"commercial\", \"kind\": \"auto\"}]",
+        "tracesDatasource": "tempo-devscw",
+        "metricsDatasource": "prometheus-devscw",
+        "labels": "incidents",
+        "serviceVariable": "service",
+        "traceWalkers": true
+      }
+    },
+    {
+      "id": 2,
+      "type": "timeseries",
+      "title": "Request rate: $service",
+      "gridPos": {
+        "x": 0,
+        "y": 19,
+        "w": 24,
+        "h": 7
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus-devscw"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus-devscw"
+          },
+          "expr": "sum by (span_kind) (rate(traces_spanmetrics_calls_total{service=\"$service\"}[$__rate_interval]))",
+          "legendFormat": "{{span_kind}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "reqps"
+        },
+        "overrides": []
+      },
+      "options": {}
+    }
+  ],
+  "annotations": {
+    "list": []
+  }
+}

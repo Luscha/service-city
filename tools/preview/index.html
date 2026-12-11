@@ -1,0 +1,170 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>contact sheet</title>
+<style>
+html,body{margin:0;background:#2b3340;font:12px/1.25 system-ui,sans-serif;color:#e8edf3;overflow:hidden}
+canvas{display:block}
+.l{position:absolute;background:#1118;padding:1px 6px;border-radius:4px;transform:translate(-50%,0);text-align:center;white-space:nowrap;pointer-events:none;text-shadow:0 1px 2px #000}
+.l small{display:block;color:#9fb0c3;font-size:10px}
+#t{position:absolute;left:10px;top:6px;font-size:14px;font-weight:600}
+#fx[hidden]{display:none}
+#fx{display:grid;grid-template-columns:repeat(9,1fr);gap:8px;padding:34px 10px 10px}
+#fx div{background:#10141a;border-radius:6px;padding:6px;text-align:center;font-size:10px}
+#fx img{width:100%;aspect-ratio:1;object-fit:contain;display:block;background:repeating-conic-gradient(#1a2028 0 25%,#222a35 0 50%) 0 0/16px 16px}
+</style>
+<script type="importmap">{"imports":{"three":"/node_modules/three/build/three.module.js","three/addons/":"/node_modules/three/examples/jsm/"}}</script>
+</head><body><div id="t"></div><div id="fx" hidden></div>
+<script type="module">
+import * as THREE from 'three';
+import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
+import {clone} from 'three/addons/utils/SkeletonUtils.js';
+
+const q = new URLSearchParams(location.search);
+const sheet = q.get('sheet');
+const cat = await (await fetch('/assets/catalog.json')).json();
+const by = Object.fromEntries(cat.models.map(m => [m.id, m]));
+const pick = (cats, max, names, filter) => {
+  let l = cat.models.filter(m => cats.some(c => m.category === c || m.category.startsWith(c + '-')) && (!filter || filter(m)));
+  if (names) l = names.map(n => l.find(m => m.name === n || m.id === n) || cat.models.find(m => m.name === n || m.id === n)).filter(Boolean);
+  if (max && l.length > max) l = Array.from({length: max}, (_, i) => l[Math.floor(i * l.length / max)]);
+  return l;
+};
+const noBarrier = m => !m.name.includes('barrier') && !m.name.startsWith('low-detail');
+const SHEETS = {
+  'building-small': {cols: 6, list: () => pick(['building-small'], 24, null, noBarrier)},
+  'building-mid': {cols: 6, list: () => pick(['building-mid'], 24, null, noBarrier)},
+  'building-tall': {cols: 5, list: () => pick(['building-tall'], 24, null, noBarrier)},
+  'building-special': {cols: 6, list: () => pick(['building-special'], 24)},
+  'road': {cols: 7, list: () => pick(['road'], 0, ['road-straight','road-bend','road-curve','road-crossroad','road-intersection','road-split','road-crossing','road-roundabout','road-end','road-end-round','road-square','road-side','road-bend-sidewalk','road-curve-pavement','road-straight-barrier','road-driveway-single','road-bridge','tile-low','tile-high','road-slant','road-crossroad-path','road-intersection-path','path-long','driveway-long','path-stones-long','bridge-pillar','road-curve-intersection','road-slant-curve'])},
+  'nature': {cols: 8, list: () => pick(['nature'], 0, ['ground_grass','platform_grass','ground_pathStraight','ground_pathCorner','ground_pathCross','ground_riverStraight','ground_riverBend','ground_riverCross','tree_default','tree_oak','tree_fat','tree_detailed','tree_tall','tree_pineTallA','tree_pineRoundC','tree_small','tree_simple','tree_default_fall','tree_palm','tree_plateau','plant_bush','plant_bushLarge','plant_bushDetailed','plant_bushSmall','flower_redA','flower_yellowB','flower_purpleA','grass_large','grass_leafsLarge','fence_simple','fence_planks','fence_gate','cliff_block_stone','cliff_top_rock','cliff_corner_stone','cliff_steps_stone','cliff_waterfall_stone','rock_largeA','rock_tallC','stone_smallB','bridge_stone','bridge_wood','statue_column','log_stack','tree-large','tree-small','fence','planter'])},
+  'prop': {cols: 8, list: () => pick(['prop'], 0, ['light-square','light-curved','light-curved-double','light-square-cross','traffic-light','traffic-light-hanging','road-sign-stop','road-sign-street','road-sign-warning','sign-highway','bench','trash_A','trash_B','kaykit-city-builder-bits/dumpster','kenney-city-kit-roads/dumpster','firehydrant','construction-cone','construction-barrier','construction-fence','construction-light','electricity-pole','electricity-wires','detail-awning','detail-parasol-a','detail-overhang','shipping-container-a','shipping-container-b','solar-panel-landscape-group','box'])},
+  'vehicle': {cols: 6, list: () => pick(['vehicle'], 0, ['sedan','sedan-sports','hatchback-sports','suv','suv-luxury','taxi','police','van','delivery','truck','truck-flat','garbage-truck','firetruck','ambulance','tractor','tractor-shovel','race','kart-oodi','delivery-flat','tractor-police'])},
+  'character': {cols: 7, anim: 'walk', list: () => pick(['character'], 0)},
+  'effect': {fx: true, list: () => cat.models.filter(m => m.category === 'effect')},
+  'scale': {scale: true},
+  'orient': {orient: true},
+};
+const S = SHEETS[sheet];
+document.getElementById('t').textContent = sheet + (S.anim ? ' (walk pose)' : '');
+const W = +(q.get('w') || 1600);
+
+if (S.fx) {
+  const d = document.getElementById('fx'); d.hidden = false;
+  for (const m of S.list()) { const e = document.createElement('div'); e.innerHTML = `<img src="/assets/${m.file}">${m.name}`; d.appendChild(e); }
+  document.querySelectorAll('img').forEach(i => i.decode?.());
+  await Promise.all([...document.images].map(i => i.decode().catch(() => {})));
+  window.__ready = true;
+} else {
+  const cols = S.cols || 6, cell = Math.floor((W - 20) / cols), CELL_H = Math.round(cell * 0.92);
+  const items = S.scale || S.orient ? [] : S.list();
+  const rows = S.scale || S.orient ? 1 : Math.ceil(items.length / cols);
+  const H = S.scale ? 760 : S.orient ? 400 : rows * CELL_H + 40;
+  const renderer = new THREE.WebGLRenderer({antialias: true, preserveDrawingBuffer: true});
+  renderer.setSize(W, H); renderer.setPixelRatio(1);
+  renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  document.body.appendChild(renderer.domElement);
+  const labels = document.createElement('div'); document.body.appendChild(labels);
+  const loader = new GLTFLoader();
+  const load = m => loader.loadAsync('/assets/' + m.file).then(g => g);
+  const light = (scene, ext) => {
+    scene.add(new THREE.HemisphereLight(0xdfeeff, 0x8a8470, 1.5));
+    const d = new THREE.DirectionalLight(0xfff2dd, 2.2); d.position.set(-4, 8, 5); d.castShadow = true;
+    d.shadow.mapSize.set(2048, 2048); const c = d.shadow.camera; c.left = -ext; c.right = ext; c.top = ext; c.bottom = -ext; c.near = 0.1; c.far = 60;
+    d.shadow.bias = -0.0005; scene.add(d);
+  };
+  const mixers = [];
+  const place = (g, m, opts = {}) => {
+    const o = clone(g.scene); o.traverse(n => { if (n.isMesh) { n.castShadow = true; n.receiveShadow = true; } });
+    return o;
+  };
+  const addLabel = (obj3d, cam, text, sub) => {
+    const v = obj3d.clone().project(cam);
+    const el = document.createElement('div'); el.className = 'l';
+    el.style.left = ((v.x + 1) / 2 * W) + 'px'; el.style.top = ((1 - v.y) / 2 * H) + 'px';
+    el.innerHTML = text + (sub ? `<small>${sub}</small>` : ''); labels.appendChild(el);
+  };
+
+  if (S.orient) {
+    const scene = new THREE.Scene(); scene.background = new THREE.Color(0x3a4658); light(scene, 12);
+    const list = [['kenney-city-kit-roads','road-straight'],['kenney-city-kit-roads','road-bend'],['kenney-city-kit-roads','road-intersection'],['kenney-city-kit-roads','road-end'],['kenney-city-kit-roads','road-split'],['kenney-city-kit-commercial','building-c'],['kenney-city-kit-suburban','building-type-a'],['kenney-car-kit','sedan'],['kenney-mini-characters','character-male-a'],['kenney-city-kit-roads','light-square'],['kenney-city-kit-roads','traffic-light']];
+    const gl = await Promise.all(list.map(([p, n]) => load(by[`${p}/${n}`])));
+    list.forEach(([p, n], i) => { const o = place(gl[i]); o.position.set((i - 5) * 2.2, 0, 0); scene.add(o); });
+    const grid = new THREE.GridHelper(30, 30, 0xffffff, 0x667788); grid.position.y = -0.01; scene.add(grid);
+    const cam = new THREE.OrthographicCamera(-12.5, 12.5, 12.5 * H / W, -12.5 * H / W, 0.1, 100);
+    cam.position.set(0, 20, 0); cam.up.set(0, 0, -1); cam.lookAt(0, 0, 0);
+    renderer.render(scene, cam);
+    labels.innerHTML = '';
+    list.forEach(([p, n], i) => { const v = new THREE.Vector3((i - 5) * 2.2, 0, 1.4).project(cam); const el = document.createElement('div'); el.className = 'l'; el.style.left = ((v.x + 1) / 2 * W) + 'px'; el.style.top = ((1 - v.y) / 2 * H) + 'px'; el.textContent = n; labels.appendChild(el); });
+    const ax = document.createElement('div'); ax.className = 'l'; ax.style.left = '60px'; ax.style.top = '40px'; ax.textContent = 'top-down, rotY=0: +X right, +Z down'; labels.appendChild(ax);
+  } else if (!S.scale) {
+    // one scene per cell via scissor
+    renderer.setScissorTest(true);
+    const scenes = [];
+    const gs = await Promise.all(items.map(load));
+    items.forEach((m, i) => {
+      const scene = new THREE.Scene(); light(scene, 3);
+      scene.background = new THREE.Color(0x3a4658);
+      const g = gs[i], o = place(g, m);
+      const box = new THREE.Box3().setFromObject(o);
+      let anims = '';
+      if (S.anim) {
+        const mx = new THREE.AnimationMixer(o); const clip = g.animations.find(a => a.name === S.anim);
+        const act = mx.clipAction(clip); act.play(); mx.setTime(0.3); o.updateMatrixWorld(true); box.setFromObject(o);
+        o.traverse(n => { if (n.isSkinnedMesh) n.skeleton.update(); });
+        anims = g.animations.map(a => a.name).length + ' clips';
+      }
+      const size = box.getSize(new THREE.Vector3()), ctr = box.getCenter(new THREE.Vector3());
+      const maxd = Math.max(size.x, size.y, size.z, 1e-3);
+      const sc = 2 / maxd;
+      const pivot = new THREE.Group(); pivot.add(o); o.position.sub(new THREE.Vector3(ctr.x, box.min.y, ctr.z)); pivot.scale.setScalar(sc);
+      pivot.position.y = -1; scene.add(pivot);
+      const gnd = new THREE.Mesh(new THREE.CircleGeometry(1.6, 40), new THREE.MeshStandardMaterial({color: 0x4b5a70}));
+      gnd.rotation.x = -Math.PI / 2; gnd.position.y = -1.001; gnd.receiveShadow = true; scene.add(gnd);
+      const cam = new THREE.PerspectiveCamera(30, cell / CELL_H, 0.1, 100);
+      cam.position.set(3.2, 2.6, 5.2); cam.lookAt(0, -0.45, 0);
+      const x = (i % cols) * cell + 10, y = Math.floor(i / cols) * CELL_H + 30;
+      renderer.setViewport(x, H - y - CELL_H, cell, CELL_H); renderer.setScissor(x, H - y - CELL_H, cell, CELL_H);
+      renderer.render(scene, cam);
+      const lab = document.createElement('div'); lab.className = 'l';
+      const sz = m.size ? `${m.size.x}×${m.size.y}×${m.size.z} m` : '';
+      lab.style.left = (x + cell / 2) + 'px'; lab.style.top = (y + CELL_H - 34) + 'px';
+      lab.innerHTML = `${m.name}<small>${sz}${m.triangles ? ' · ' + m.triangles + ' tris' : ''}</small>`; labels.appendChild(lab);
+    });
+  } else {
+    const scene = new THREE.Scene(); scene.background = new THREE.Color(0x9ec8e8); light(scene, 8);
+    const byName = (p, n) => by[`${p}/${n}`];
+    const R = 'kenney-city-kit-roads', C = 'kenney-city-kit-commercial', Sb = 'kenney-city-kit-suburban', Cr = 'kenney-car-kit', Ch = 'kenney-mini-characters', N = 'kenney-nature-kit', K = 'kaykit-city-builder-bits', I = 'kenney-city-kit-industrial';
+    // [pack, name, x, z, scale, rotY]
+    const items2 = [];
+    // grass base 9x5
+    for (let x = -5; x <= 5; x++) for (let z = -3; z <= 3; z++) items2.push([N, 'ground_grass', x, z, 1, 0]);
+    for (let x = -5; x <= 5; x++) items2.push([R, 'road-straight', x, 0, 1, 0]);
+    items2.push([R, 'road-crossing', -2, 0, 1, 0]);
+    for (const z of [-1, 1]) for (let x = -5; x <= 5; x++) items2.push([R, 'tile-low', x, z, 1, 0]);
+    // buildings north side
+    items2.push([Sb,'building-type-a',-4.5,-2.1,1,0], [Sb,'building-type-h',-3,-2.1,1,0], [C,'building-c',-1.7,-2.1,1,0], [C,'building-f',-0.7,-2.1,1,0], [C,'building-l',0.5,-2.1,1,0], [C,'building-skyscraper-b',2,-2.1,1,0], [C,'building-skyscraper-d',3.5,-2.1,1,0], [I,'building-a',5,-2.1,1,0]);
+    // south: nature kit trees (native, and 0.5), suburban tree, KayKit props
+    items2.push([N,'tree_default',-4.5,2.3,0.75,0],[N,'tree_default',-3.4,2.3,0.5,0],[Sb,'tree-large',-2.6,2.3,1,0],[N,'plant_bush',-1.9,2.3,1,0],[K,'bench',-1.2,1.1,1,0],[K,'bench',-0.6,1.1,1.5,0],[R,'light-square',0.1,1.2,1,0],[K,'firehydrant',1.2,1.1,1,0],[K,'dumpster',1.7,1.1,0.6,0]);
+    // cars (0.3 and native 1.0 for reference) on road
+    items2.push([Cr,'sedan',-3.5,0.25,0.3,Math.PI/2],[Cr,'van',-1,-0.25,0.3,-Math.PI/2],[Cr,'garbage-truck',1,0.25,0.3,Math.PI/2],[Cr,'taxi',3,-0.25,0.3,-Math.PI/2],[Cr,'sedan',3.6,2.0,0.5,Math.PI/2]);
+    // characters at 0.3 and 0.5, 1.0
+    items2.push([Ch,'character-male-a',-4.4,1.05,0.3,0],[Ch,'character-female-b',-4.0,1.05,0.3,0],[Ch,'character-male-c',-3.0,1.05,0.5,0],[Ch,'character-female-a',-2.2,1.05,1.0,0]);
+    const gl = await Promise.all(items2.map(d => load(by[`${d[0]}/${d[1]}`])));
+    items2.forEach((d, i) => {
+      const o = place(gl[i], null); o.scale.setScalar(d[4]); o.rotation.y = d[5]; o.position.set(d[2], 0, d[3]);
+      if (d[1].startsWith('tile') || d[1].startsWith('road')) o.position.y = 0.002;
+      if (d[0] === Ch) { const mx = new THREE.AnimationMixer(o); mx.clipAction(gl[i].animations.find(a => a.name === 'idle')).play(); mx.setTime(0); }
+      scene.add(o);
+    });
+    const cam = new THREE.PerspectiveCamera(28, W / H, 0.1, 100);
+    cam.position.set(1, 6.2, 8.2); cam.lookAt(0, 0.4, 0.4);
+    renderer.render(scene, cam);
+    const tag = (x, y, z, t) => addLabel(new THREE.Vector3(x, y, z), cam, t);
+    tag(-3.5, 0.7, 0.9, 'car 0.3×'); tag(3.6, 0.5, 2.0, 'car 0.5× (too big)');
+    tag(-4.4, 0.3, 1.5, 'char 0.3×'); tag(-3.0, 0.5, 1.5, 'char 0.5×'); tag(-2.2, 0.9, 1.5, 'char 1.0×');
+    tag(-4.5, 0.25, 2.9, 'nature tree 0.75×'); tag(-3.4, 0.15, 2.9, 'nature tree 0.5×'); tag(-1.2, 0.1, 1.55, 'KayKit bench 1×'); tag(-0.6, 0.1, 1.55, 'bench 1.5×');
+    tag(0.1, 0.1, 1.55, 'Kenney lamp 1×, hydrant 1×, dumpster 0.6×');
+    tag(-1.7, 1.6, -2.5, 'commercial 1×'); tag(-4.5, 1.0, -2.5, 'suburban 1×');
+  }
+  window.__ready = true;
+}
+</script></body></html>

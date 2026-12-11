@@ -1,0 +1,183 @@
+import React from 'react';
+import { render, screen, waitFor, act } from '@testing-library/react';
+import { FieldType, LoadingState, getDefaultTimeRange, toDataFrame, type PanelData } from '@grafana/data';
+import { cacheKey, loadCache, saveCache } from '../data/cache';
+import type { RoleRows } from '../data/mapping';
+import { DEFAULT_OPTIONS } from '../types';
+import { CityPanel } from './CityPanel';
+
+const mockApp = {
+  init: jest.fn(() => Promise.resolve()),
+  start: jest.fn(),
+  dispose: jest.fn(),
+  setDataset: jest.fn((..._a: unknown[]) => Promise.resolve([] as string[])),
+  update: jest.fn((..._a: unknown[]) => Promise.resolve([] as string[])),
+  incidents: { thresholds: {}, incidents: new Map() },
+  setShadowQuality: jest.fn(),
+  setTimeOfDay: jest.fn(),
+  resize: jest.fn(),
+  fire: { settings: {} },
+  labels: { settings: {}, setFont: jest.fn() },
+  auto: { settings: {}, setEnabled: jest.fn() },
+  renderer: { setPixelRatio: jest.fn() },
+  walkers: null,
+  cars: { setCount: jest.fn() },
+  services: new Map(),
+  pickAt: jest.fn(),
+};
+
+jest.mock('@city/app/cityApp', () => ({ CityApp: jest.fn(() => mockApp) }));
+jest.mock('../data/traceWalkers', () => ({
+  TraceWalkers: jest.fn(() => ({ dispose: jest.fn(), configure: jest.fn(), refresh: jest.fn() })),
+}));
+// Importing the real @grafana/ui leaves a handle open that keeps jest from exiting.
+jest.mock('@grafana/ui', () => {
+  const { createTheme } = jest.requireActual('@grafana/data');
+  const theme = createTheme();
+  return {
+    LoadingPlaceholder: ({ text }: { text: string }) => <div>{text}</div>,
+    Spinner: () => <span role="progressbar" />,
+    ContextMenu: () => null,
+    MenuGroup: () => null,
+    MenuItem: () => null,
+    useTheme2: () => theme,
+    useStyles2: (fn: (t: unknown) => unknown) => fn(theme),
+  };
+});
+jest.mock('@grafana/runtime', () => ({
+  config: { appSubUrl: '', bootData: { user: { orgId: 1 } } },
+  locationService: { getLocation: () => ({ pathname: '/d/dash/test' }), partial: jest.fn() },
+  getTemplateSrv: () => ({ getVariables: () => [] }),
+}));
+
+const KEY = cacheKey('dash', 1);
+
+const rateFrame = (service: string, value: number) =>
+  toDataFrame({
+    refId: 'rate',
+    fields: [
+      { name: 'Time', type: FieldType.time, values: [1] },
+      { name: 'Value', type: FieldType.number, values: [value], labels: { service, k8s_namespace_name: 'core' } },
+    ],
+  });
+
+const dataOf = (state: LoadingState, series = [rateFrame('api', 2)], extra: Partial<PanelData> = {}): PanelData => ({
+  state,
+  series,
+  timeRange: getDefaultTimeRange(),
+  ...extra,
+});
+
+const cachedRows = (service: string): RoleRows => ({
+  rate: [{ labels: { service, k8s_namespace_name: 'core' }, value: 5 }],
+  errors: [],
+  p95: [],
+  edges: [],
+  edgeErrors: [],
+});
+
+const names = (call: unknown[]) => (call[0] as { services: Array<{ name: string }> }).services.map((s) => s.name);
+
+async function panel(data: PanelData) {
+  const props = {
+    data,
+    options: DEFAULT_OPTIONS,
+    width: 600,
+    height: 400,
+    id: 1,
+    timeRange: getDefaultTimeRange(),
+  } as unknown as React.ComponentProps<typeof CityPanel>;
+  const ui = (d: PanelData) => <CityPanel {...props} data={d} />;
+  let r!: ReturnType<typeof render>;
+  await act(async () => {
+    r = render(ui(data));
+  });
+  return { update: (d: PanelData) => act(async () => r.rerender(ui(d))) };
+}
+
+beforeEach(() => {
+  window.localStorage.clear();
+  [mockApp.setDataset, mockApp.update, mockApp.start].forEach((m) => m.mockClear());
+});
+
+describe('CityPanel states', () => {
+  it('shows a loading indicator while the first query runs and no city exists', async () => {
+    await panel(dataOf(LoadingState.Loading, []));
+    expect(screen.getByTestId('city-loading')).toHaveTextContent('Building the city…');
+    await waitFor(() => expect(mockApp.start).toHaveBeenCalled());
+    expect(mockApp.setDataset).not.toHaveBeenCalled();
+    expect(screen.getByTestId('city-loading')).toBeInTheDocument();
+  });
+
+  it('shows the query error instead of a blank box', async () => {
+    await panel(dataOf(LoadingState.Error, [], { errors: [{ message: 'upstream timeout' }] }));
+    expect(screen.getByText('upstream timeout')).toBeInTheDocument();
+    expect(screen.queryByTestId('city-loading')).toBeNull();
+  });
+
+  it('names the query roles when the result has no data', async () => {
+    await panel(dataOf(LoadingState.Done, []));
+    expect(screen.getByText(/No data/)).toHaveTextContent(/"rate".*"edges".*"inventory"/);
+    expect(screen.queryByTestId('city-loading')).toBeNull();
+  });
+
+  it('builds the city from fresh data and then keeps it while refreshing', async () => {
+    const { update } = await panel(dataOf(LoadingState.Done));
+    await waitFor(() => expect(mockApp.setDataset).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(screen.queryByTestId('city-loading')).toBeNull());
+    expect(screen.queryByTestId('city-status')).toBeNull();
+
+    await update(dataOf(LoadingState.Loading));
+    expect(screen.getByTestId('city-status')).not.toHaveTextContent('cached');
+    expect(screen.queryByTestId('city-loading')).toBeNull();
+
+    await update(dataOf(LoadingState.Done, [rateFrame('api', 9)]));
+    await waitFor(() => expect(mockApp.update).toHaveBeenCalledTimes(1));
+    expect(mockApp.setDataset).toHaveBeenCalledTimes(1);
+    expect(screen.queryByTestId('city-status')).toBeNull();
+  });
+});
+
+describe('CityPanel cache', () => {
+  it('draws the cached rows while loading, then updates in place with fresh data', async () => {
+    saveCache(KEY, cachedRows('cached-svc'));
+    const { update } = await panel(dataOf(LoadingState.Loading, []));
+    await waitFor(() => expect(mockApp.setDataset).toHaveBeenCalledTimes(1));
+    expect(names(mockApp.setDataset.mock.calls[0])).toContain('cached-svc');
+    await waitFor(() => expect(screen.getByTestId('city-status')).toHaveTextContent('cached'));
+    expect(screen.queryByTestId('city-loading')).toBeNull();
+
+    await update(dataOf(LoadingState.Done, [rateFrame('fresh-svc', 3)]));
+    await waitFor(() => expect(mockApp.update).toHaveBeenCalledTimes(1));
+    expect(mockApp.setDataset).toHaveBeenCalledTimes(1);
+    expect(names(mockApp.update.mock.calls[0])).toContain('fresh-svc');
+    await waitFor(() => expect(screen.queryByTestId('city-status')).toBeNull());
+    expect(loadCache(KEY)!.rate.map((r) => r.labels.service)).toEqual(['fresh-svc']);
+  });
+
+  it('never lets the cache override data that is already fresh', async () => {
+    saveCache(KEY, cachedRows('cached-svc'));
+    await panel(dataOf(LoadingState.Done, [rateFrame('fresh-svc', 3)]));
+    await waitFor(() => expect(mockApp.setDataset).toHaveBeenCalledTimes(1));
+    expect(names(mockApp.setDataset.mock.calls[0])).toEqual(expect.arrayContaining(['fresh-svc']));
+    expect(names(mockApp.setDataset.mock.calls[0])).not.toContain('cached-svc');
+    expect(screen.queryByTestId('city-status')).toBeNull();
+  });
+
+  it('does not use the cache once the query ended without data', async () => {
+    saveCache(KEY, cachedRows('cached-svc'));
+    await panel(dataOf(LoadingState.Done, []));
+    await act(async () => {});
+    expect(mockApp.setDataset).not.toHaveBeenCalled();
+    expect(screen.getByText(/No data/)).toBeInTheDocument();
+  });
+
+  it('ignores an expired cache', async () => {
+    saveCache(KEY, cachedRows('cached-svc'), Date.now() - 25 * 3600 * 1000);
+    await panel(dataOf(LoadingState.Loading, []));
+    await waitFor(() => expect(mockApp.start).toHaveBeenCalled());
+    await act(async () => {});
+    expect(mockApp.setDataset).not.toHaveBeenCalled();
+    expect(screen.getByTestId('city-loading')).toBeInTheDocument();
+  });
+});

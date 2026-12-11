@@ -1,0 +1,34 @@
+# Dependencies and builds
+node_modules/
+dist/
+.cache/
+*.tsbuildinfo
+
+# Tests and Playwright output
+coverage/
+test-results/
+playwright-report/
+blob-report/
+playwright/.cache/
+
+# Local dev stack state (ports, PIDs, port-forward logs)
+.state/
+
+# Scratch screenshots (tools/shots*.mjs, tools/grafana-shots.mjs); docs/media holds the published ones
+shots/
+docs/.media-tmp-*/
+
+# Logs, caches, editors
+*.log
+.eslintcache
+.idea/
+.vscode/
+.DS_Store
+
+# Secrets and cluster credentials
+.env
+.env.*
+*.kubeconfig
+kubeconfig*
+*.pem
+*.key

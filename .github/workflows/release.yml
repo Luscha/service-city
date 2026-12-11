@@ -1,0 +1,60 @@
+name: Release
+
+# Push a tag vX.Y.Z that matches the version in grafana-plugin/package.json.
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    env:
+      # Optional repository secret; without it the plugin is released unsigned.
+      GRAFANA_ACCESS_POLICY_TOKEN: ${{ secrets.GRAFANA_ACCESS_POLICY_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            grafana-plugin/package-lock.json
+      - name: Build and test
+        run: |
+          npm ci
+          npm test
+          cd grafana-plugin
+          npm ci
+          npm run typecheck
+          npm run lint
+          npm run test:ci
+          npm run build
+      - name: Check tag matches version
+        working-directory: grafana-plugin
+        run: |
+          version=$(node -p "require('./package.json').version")
+          test "v$version" = "$GITHUB_REF_NAME" || { echo "tag $GITHUB_REF_NAME does not match v$version"; exit 1; }
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          echo "PLUGIN_ID=$(node -p "require('./dist/plugin.json').id")" >> "$GITHUB_ENV"
+      - name: Sign
+        if: env.GRAFANA_ACCESS_POLICY_TOKEN != ''
+        working-directory: grafana-plugin
+        run: npm run sign
+      - name: Package
+        working-directory: grafana-plugin
+        run: |
+          cp -r dist "$PLUGIN_ID"
+          zip -qr "$PLUGIN_ID-$VERSION.zip" "$PLUGIN_ID"
+          sha1sum "$PLUGIN_ID-$VERSION.zip" > "$PLUGIN_ID-$VERSION.zip.sha1"
+      - name: Publish
+        working-directory: grafana-plugin
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          awk -v v="$VERSION" 'index($0, "## " v) == 1 {f=1; next} /^## / && f {exit} f' ../CHANGELOG.md > notes.md
+          gh release create "$GITHUB_REF_NAME" "$PLUGIN_ID-$VERSION.zip" "$PLUGIN_ID-$VERSION.zip.sha1" \
+            --title "Service City $VERSION" --notes-file notes.md

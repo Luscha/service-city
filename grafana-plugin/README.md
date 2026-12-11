@@ -1,0 +1,87 @@
+# Service City
+
+A Grafana panel that draws your Tempo service graph as a living low-poly city. Every service is a
+building, service groups are districts, request rate sets the height, and errors and latency set
+buildings on fire. Pedestrians walk the calls between services; with Tempo they can replay real
+traces.
+
+![Service City: the services of a cluster as a city](img/screenshots/overview.jpg)
+
+It reads the standard metrics of the Tempo metrics-generator (span metrics and service graphs)
+through ordinary panel queries, so time range, refresh and permissions all come from Grafana.
+
+## Features
+
+- **City from the service graph**: districts by namespace, name prefix or your own rules; databases
+  and messaging hubs get their own building kinds.
+- **Deterministic, append-only growth**: buildings keep their place as new services appear; the
+  layout can be frozen in the dashboard.
+- **RED-driven height and fire**: request rate sets the height; error ratio and p95 latency bring
+  smoke, fire and, for lasting failures, burnt-out shells. Idle services go dark.
+- **Inventory**: every Kubernetes workload gets a building; the ones that emit no traces stand grey
+  in scaffolding, labelled "no traces".
+- **Walkers** along service-graph edges or replaying real traces, **labels**, a **tooltip**, a
+  **click menu** with Explore links, and an optional **auto camera** that cuts to new fires.
+
+![A building on fire](img/screenshots/fire.jpg)
+
+![Workloads without traces](img/screenshots/no-traces.jpg)
+
+## Requirements
+
+- Grafana 11.1.0 or later, and a browser with WebGL 2.
+- Tempo's metrics-generator with the `service-graphs` and `span-metrics` processors, writing to
+  Prometheus.
+- Optional: a Tempo data source (trace links and walkers), kube-state-metrics (inventory).
+
+## Queries
+
+Add these queries to the panel as **instant** queries (data source `-- Mixed --` if you include
+Tempo). Each refId names the query's role; a role may have several queries (`rate`, `rate2`, …).
+
+| refId | Query |
+|---|---|
+| `rate` | `sum by (service, service_namespace, k8s_namespace_name) (rate(traces_spanmetrics_calls_total{span_kind=~"SPAN_KIND_SERVER\|SPAN_KIND_CONSUMER"}[$__range]))` |
+| `errors` | `sum by (service) (rate(traces_spanmetrics_calls_total{span_kind=~"SPAN_KIND_SERVER\|SPAN_KIND_CONSUMER", status_code="STATUS_CODE_ERROR"}[$__range]))` |
+| `p95` | `histogram_quantile(0.95, sum by (service, le) (rate(traces_spanmetrics_latency_bucket{span_kind=~"SPAN_KIND_SERVER\|SPAN_KIND_CONSUMER"}[$__range])))` |
+| `edges` | `sum by (client, server, connection_type) (rate(traces_service_graph_request_total[$__range]))` |
+| `edgeErrors` | `sum by (client, server, connection_type) (rate(traces_service_graph_request_failed_total[$__range]))` |
+| `traces` (optional) | Tempo, TraceQL `{}`, limit 50, table format *Traces* |
+| `inventory` (optional) | `max by (namespace, service) (label_replace(kube_deployment_spec_replicas{namespace=~"$namespace"}, "service", "$1", "deployment", "(.*)") or label_replace(kube_statefulset_replicas{namespace=~"$namespace"}, "service", "$1", "statefulset", "(.*)") or label_replace(kube_cronjob_info{namespace=~"$namespace"}, "service", "$1", "cronjob", "(.*)"))` |
+| `inventoryTraces` (optional) | `count by (service) (last_over_time(traces_spanmetrics_calls_total[1d]))`: services traced over the last day show as idle, not untraced. Keep the window short (a `[7d]` took 12 s, `[1d]` 2 s); for longer ones use a recording rule, see the repository README |
+
+`rate` or `edges` alone is enough for a city. Any PromQL whose rows carry a `service` label can
+feed a role. Queries named A..F are taken in the order of the table.
+
+## How data becomes a city
+
+- **Districts** come from ordered rules (*Data mapping › District rules*): the generic preset uses
+  database edges, then the namespace label, then the name prefix; *Custom* takes a JSON list of
+  `{match, district, style, kind, onlyKind, latencyBaselineMs}`.
+- **Height**: request rate on a log scale, five tiers.
+- **Health**: the worse of the error ratio and p95 against a per-kind baseline, with the thresholds
+  under *Health thresholds*.
+- **Stability**: buildings are placed in first-seen order, stored per browser; *Layout stability ›
+  Frozen city* pins that order in the dashboard.
+
+Hover a building for its RED values and state; click it for *View traces*, *Request rate*, *Errors*
+and *Follow in dashboard*.
+
+![Tooltip](img/screenshots/tooltip.jpg)
+
+## Installation
+
+Unpack the release zip into Grafana's plugin directory (or mount it at
+`/var/lib/grafana/plugins/luscha-servicecity-panel`). The plugin is not signed yet: allow it with
+`GF_PLUGINS_ALLOW_LOADING_UNSIGNED_PLUGINS=luscha-servicecity-panel` or
+`allow_loading_unsigned_plugins = luscha-servicecity-panel` under `[plugins]` in `grafana.ini`.
+
+Full documentation, every option and the development setup: the [project README](https://github.com/Luscha/service-city#readme).
+
+## Licence and credits
+
+Copyright (C) 2026 mroggia. Licensed under the GNU AGPL v3.0 or later (`AGPL-3.0-or-later`, see
+`LICENSE`).
+
+3D models and sprites: Kenney (kenney.nl) and KayKit city packs, CC0; see `ASSETS_CREDITS`.
+Bundled libraries (three.js, three-bvh-csg, three-mesh-bvh; MIT): see `THIRD_PARTY_LICENSES`.

@@ -1,0 +1,23 @@
+apiVersion: 1
+datasources:
+  - name: Prometheus (dev-scw)
+    uid: prometheus-devscw
+    type: prometheus
+    access: proxy
+    url: $PROM_URL
+    isDefault: true
+    jsonData:
+      httpMethod: POST
+      timeInterval: 30s
+  - name: Tempo (dev-scw)
+    uid: tempo-devscw
+    type: tempo
+    access: proxy
+    url: $TEMPO_URL
+    jsonData:
+      serviceMap:
+        datasourceUid: prometheus-devscw
+      nodeGraph:
+        enabled: true
+      tracesToMetrics:
+        datasourceUid: prometheus-devscw
