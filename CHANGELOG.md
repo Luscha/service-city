@@ -3,6 +3,19 @@
 All notable changes to Service City. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [semantic versioning](https://semver.org/).
 
+## 1.1.0 (2026-12-11)
+
+### Added
+
+- The Tempo and Prometheus data source options accept a uid, a name, or text with dashboard variables
+  (`Tempo - ${env}`, `${prometheus}`), resolved on every render, so one environment variable can drive
+  the queries, the Explore links and the trace walkers. The option editor takes free text next to the
+  picker.
+- Empty data source options fall back to the data source of the first Tempo or Prometheus query of the
+  panel, resolved through variables too. Dashboards need no extra configuration.
+- An unknown name or a data source of the wrong type disables the link with the reason in a tooltip
+  instead of opening a broken Explore URL.
+
 ## 1.0.0 (2026-12-11)
 
 First public release of the Grafana panel plugin and the standalone demo.

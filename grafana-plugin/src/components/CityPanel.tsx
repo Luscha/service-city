@@ -10,6 +10,7 @@ import type { Service } from '@city/model/types';
 import { PLUGIN_ID } from '../constants';
 import { cacheKey, loadCache, saveCache } from '../data/cache';
 import { frameRows } from '../data/frames';
+import { resolveDatasource, runtimeDeps } from '../data/datasources';
 import { exploreUrl, promQuery, traceQL } from '../data/links';
 import { mapToDataset, type Mapped, type RoleRows, type ServiceMeta } from '../data/mapping';
 import { loadRegistry, parseRegistry, registryKey, saveRegistry } from '../data/registry';
@@ -50,7 +51,7 @@ interface Pointer extends Info {
 type Props = PanelProps<CityOptions> & { onInstanceStateChange?: (state: CityInstanceState) => void };
 
 export const CityPanel = (props: Props) => {
-  const { data, options, width, height, id: panelId, timeRange, onInstanceStateChange } = props;
+  const { data, options, width, height, id: panelId, timeRange, replaceVariables, onInstanceStateChange } = props;
   const theme = useTheme2();
   const styles = useStyles2(getStyles);
   const box = useRef<HTMLDivElement>(null);
@@ -238,6 +239,12 @@ export const CityPanel = (props: Props) => {
     onInstanceStateChange,
   ]);
 
+  // Resolved on every render: variables change without the options changing.
+  const deps = runtimeDeps((v) => replaceVariables(v));
+  const tempo = resolveDatasource(options.tracesDatasource, 'tempo', data.request?.targets, deps);
+  const prom = resolveDatasource(options.metricsDatasource, 'prometheus', data.request?.targets, deps);
+  const tempoUid = tempo.ds?.uid ?? '';
+
   // Optional: walkers that replay real traces.
   useEffect(() => {
     const tw = traceRef.current;
@@ -246,14 +253,14 @@ export const CityPanel = (props: Props) => {
     }
     tw.configure({
       enabled: options.traceWalkers,
-      datasourceUid: options.tracesDatasource,
+      datasourceUid: tempoUid,
       sample: options.traceSample,
       byName: mappedRef.current?.byName ?? new Map(),
     });
     if (options.traceWalkers) {
       tw.refresh(roles.traces);
     }
-  }, [ready, roles, options.traceWalkers, options.tracesDatasource, options.traceSample]);
+  }, [ready, roles, options.traceWalkers, tempoUid, options.traceSample]);
 
   const info = (id: string | null | undefined): Info | null => {
     const app = appRef.current;
@@ -300,8 +307,7 @@ export const CityPanel = (props: Props) => {
   const message = blocking ?? rules.error ?? null;
   const tipInfo = tip;
   const menuInfo = menu;
-  const promUid =
-    options.metricsDatasource || (data.request?.targets?.[0]?.datasource as { uid?: string } | undefined)?.uid || '';
+  const promUid = prom.ds?.uid ?? '';
   const variable =
     options.serviceVariable &&
     getTemplateSrv()
@@ -366,13 +372,13 @@ export const CityPanel = (props: Props) => {
           onClose={() => setMenu(null)}
           renderMenuItems={() => (
             <MenuGroup label={menuInfo.meta.name}>
-              {options.tracesDatasource ? (
+              {tempo.ds ? (
                 <MenuItem
                   label="View traces"
                   icon="gf-traces"
                   url={exploreUrl(
                     {
-                      datasource: { type: 'tempo', uid: options.tracesDatasource },
+                      datasource: { type: 'tempo', uid: tempo.ds.uid },
                       query: {
                         queryType: 'traceql',
                         query: traceQL(menuInfo.meta.name),
@@ -385,42 +391,48 @@ export const CityPanel = (props: Props) => {
                   )}
                 />
               ) : (
-                <MenuItem label="View traces (pick a Tempo data source)" icon="gf-traces" disabled />
+                <div title={tempo.reason}>
+                  <MenuItem label="View traces" description={tempo.reason} icon="gf-traces" disabled />
+                </div>
               )}
-              <MenuItem
-                label="Request rate"
-                icon="graph-bar"
-                disabled={!promUid}
-                url={
-                  promUid
-                    ? exploreUrl(
-                        {
-                          datasource: { type: 'prometheus', uid: promUid },
-                          query: { expr: promQuery(options.linkRateQuery, menuInfo.meta.name), range: true },
-                        },
-                        timeRange.raw,
-                        config.bootData.user?.orgId
-                      )
-                    : undefined
-                }
-              />
-              <MenuItem
-                label="Errors"
-                icon="exclamation-triangle"
-                disabled={!promUid}
-                url={
-                  promUid
-                    ? exploreUrl(
-                        {
-                          datasource: { type: 'prometheus', uid: promUid },
-                          query: { expr: promQuery(options.linkErrorQuery, menuInfo.meta.name), range: true },
-                        },
-                        timeRange.raw,
-                        config.bootData.user?.orgId
-                      )
-                    : undefined
-                }
-              />
+              <div title={prom.reason}>
+                <MenuItem
+                  label="Request rate"
+                  icon="graph-bar"
+                  disabled={!promUid}
+                  url={
+                    promUid
+                      ? exploreUrl(
+                          {
+                            datasource: { type: 'prometheus', uid: promUid },
+                            query: { expr: promQuery(options.linkRateQuery, menuInfo.meta.name), range: true },
+                          },
+                          timeRange.raw,
+                          config.bootData.user?.orgId
+                        )
+                      : undefined
+                  }
+                />
+              </div>
+              <div title={prom.reason}>
+                <MenuItem
+                  label="Errors"
+                  icon="exclamation-triangle"
+                  disabled={!promUid}
+                  url={
+                    promUid
+                      ? exploreUrl(
+                          {
+                            datasource: { type: 'prometheus', uid: promUid },
+                            query: { expr: promQuery(options.linkErrorQuery, menuInfo.meta.name), range: true },
+                          },
+                          timeRange.raw,
+                          config.bootData.user?.orgId
+                        )
+                      : undefined
+                  }
+                />
+              </div>
               {variable && (
                 <MenuItem
                   label={`Follow in dashboard ($${variable})`}

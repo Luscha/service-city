@@ -204,7 +204,8 @@ workloads that do not emit traces.
 |---|---|---|
 | `traces` | recent traces for walkers that replay them | Tempo data source, TraceQL `{}` (or e.g. `{ resource.service.namespace = "shop" }`), limit 50, table format *Traces* |
 
-Turn on *Traces as walkers › Walkers follow real traces* and pick the Tempo data source under *Links*.
+Turn on *Traces as walkers › Walkers follow real traces*. The Tempo data source for the walkers and
+the *View traces* link is the one of this query unless you set another under *Links*.
 
 #### Inventory (optional)
 
@@ -336,10 +337,34 @@ collector 300 ms.
 
 | Option | Default | Meaning |
 |---|---|---|
-| Tempo data source | none | For *View traces* and trace walkers |
-| Prometheus data source | the panel's | For *Request rate* and *Errors* |
+| Tempo data source | empty: the first Tempo query's | Optional override for *View traces* and trace walkers. A uid, a name or text with variables, e.g. `Tempo - ${env}` |
+| Prometheus data source | empty: the first Prometheus query's | Optional override for *Request rate* and *Errors*. A uid, a name or text with variables, e.g. `Prometheus - ${env}` |
 | Request rate link query / Errors link query | span metrics, falling back to the service graph | PromQL opened in Explore; `${service}` is the service |
 | Dashboard variable | `service` | *Follow in dashboard* sets it to the clicked service |
+
+By default the links and the trace walkers follow the data source of the panel's own queries (the
+first Tempo query, the first Prometheus query), so they track whatever those queries use, variables
+included. The two options are only overrides. Grafana does not interpolate panel options, so the panel
+interpolates them itself on every render (variables, then the data source by uid or name). An override
+that matches no data source of the right type is not replaced by the queries' one: the link is
+disabled and its tooltip says what was not found.
+
+**One dashboard, several environments**
+
+Name the data sources `Prometheus - Prod`, `Prometheus - Test SCW`, `Tempo - Prod` and
+`Tempo - Test SCW`, then add three variables:
+
+| Variable | Type | Setting |
+|---|---|---|
+| `env` (label *Environment*) | Custom | `prod : Prod,test : Test SCW` |
+| `prometheus` (hidden) | Data source, type Prometheus | Regex `/^Prometheus - ${env}$/` |
+| `tempo` (hidden) | Data source, type Tempo | Regex `/^Tempo - ${env}$/` |
+
+Point the queries at `${prometheus}` and `${tempo}`, and leave both data source options of the panel
+empty: the links and the walkers follow the queries, and the *Environment* switch drives everything.
+The two hidden variables are needed because Grafana only resolves a query's data source reference when
+it starts with `$`; `Prometheus - ${env}` works for single-data-source panels but not for `-- Mixed --`.
+The panel options have no such limit, so an override can be written as `Tempo - ${env}`.
 
 **View**
 

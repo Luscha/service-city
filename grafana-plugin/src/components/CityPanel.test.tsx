@@ -6,6 +6,12 @@ import type { RoleRows } from '../data/mapping';
 import { DEFAULT_OPTIONS } from '../types';
 import { CityPanel } from './CityPanel';
 
+const mockVars: Record<string, string> = {};
+const mockDatasources = [
+  { uid: 't-prod', type: 'tempo', name: 'Tempo - Prod' },
+  { uid: 't-test', type: 'tempo', name: 'Tempo - Test SCW' },
+];
+
 const mockApp = {
   init: jest.fn(() => Promise.resolve()),
   start: jest.fn(),
@@ -27,9 +33,8 @@ const mockApp = {
 };
 
 jest.mock('@city/app/cityApp', () => ({ CityApp: jest.fn(() => mockApp) }));
-jest.mock('../data/traceWalkers', () => ({
-  TraceWalkers: jest.fn(() => ({ dispose: jest.fn(), configure: jest.fn(), refresh: jest.fn() })),
-}));
+const mockWalkers = { dispose: jest.fn(), configure: jest.fn(), refresh: jest.fn() };
+jest.mock('../data/traceWalkers', () => ({ TraceWalkers: jest.fn(() => mockWalkers) }));
 // Importing the real @grafana/ui leaves a handle open that keeps jest from exiting.
 jest.mock('@grafana/ui', () => {
   const { createTheme } = jest.requireActual('@grafana/data');
@@ -48,6 +53,9 @@ jest.mock('@grafana/runtime', () => ({
   config: { appSubUrl: '', bootData: { user: { orgId: 1 } } },
   locationService: { getLocation: () => ({ pathname: '/d/dash/test' }), partial: jest.fn() },
   getTemplateSrv: () => ({ getVariables: () => [] }),
+  getDataSourceSrv: () => ({
+    getInstanceSettings: (v: string) => mockDatasources.find((d) => d.uid === v || d.name === v),
+  }),
 }));
 
 const KEY = cacheKey('dash', 1);
@@ -78,14 +86,15 @@ const cachedRows = (service: string): RoleRows => ({
 
 const names = (call: unknown[]) => (call[0] as { services: Array<{ name: string }> }).services.map((s) => s.name);
 
-async function panel(data: PanelData) {
+async function panel(data: PanelData, options: Partial<typeof DEFAULT_OPTIONS> = {}) {
   const props = {
     data,
-    options: DEFAULT_OPTIONS,
+    options: { ...DEFAULT_OPTIONS, ...options },
     width: 600,
     height: 400,
     id: 1,
     timeRange: getDefaultTimeRange(),
+    replaceVariables: (v: string) => v.replace(/\$\{(\w+)\}/g, (m, n) => mockVars[n] ?? m),
   } as unknown as React.ComponentProps<typeof CityPanel>;
   const ui = (d: PanelData) => <CityPanel {...props} data={d} />;
   let r!: ReturnType<typeof render>;
@@ -97,7 +106,8 @@ async function panel(data: PanelData) {
 
 beforeEach(() => {
   window.localStorage.clear();
-  [mockApp.setDataset, mockApp.update, mockApp.start].forEach((m) => m.mockClear());
+  [mockApp.setDataset, mockApp.update, mockApp.start, mockWalkers.configure].forEach((m) => m.mockClear());
+  Object.keys(mockVars).forEach((k) => delete mockVars[k]);
 });
 
 describe('CityPanel states', () => {
@@ -179,5 +189,38 @@ describe('CityPanel cache', () => {
     await act(async () => {});
     expect(mockApp.setDataset).not.toHaveBeenCalled();
     expect(screen.getByTestId('city-loading')).toBeInTheDocument();
+  });
+});
+
+describe('CityPanel data source resolution', () => {
+  const withQuery = (uid: string): Partial<PanelData> => ({
+    request: { targets: [{ refId: 'traces', datasource: { type: 'tempo', uid } }] } as PanelData['request'],
+  });
+  const lastUid = () => mockWalkers.configure.mock.calls.at(-1)?.[0].datasourceUid;
+
+  it('hands the trace walkers the uid behind a named option', async () => {
+    mockVars.env = 'Test SCW';
+    await panel(dataOf(LoadingState.Done), { traceWalkers: true, tracesDatasource: 'Tempo - ${env}' });
+    await waitFor(() => expect(lastUid()).toBe('t-test'));
+  });
+
+  it('follows the query data source when the option is empty, and re-resolves on a variable change', async () => {
+    mockVars.env = 'Test SCW';
+    const data = dataOf(LoadingState.Done, [rateFrame('api', 2)], withQuery('Tempo - ${env}'));
+    const { update } = await panel(data, { traceWalkers: true });
+    await waitFor(() => expect(lastUid()).toBe('t-test'));
+
+    mockVars.env = 'Prod';
+    await update({ ...data });
+    await waitFor(() => expect(lastUid()).toBe('t-prod'));
+  });
+
+  it('gives the walkers no data source when the option names an unknown one', async () => {
+    await panel(dataOf(LoadingState.Done, [rateFrame('api', 2)], withQuery('t-test')), {
+      traceWalkers: true,
+      tracesDatasource: 'Tempo - Nowhere',
+    });
+    await waitFor(() => expect(mockWalkers.configure).toHaveBeenCalled());
+    expect(lastUid()).toBe('');
   });
 });

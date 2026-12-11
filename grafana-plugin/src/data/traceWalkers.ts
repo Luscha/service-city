@@ -33,6 +33,13 @@ export class TraceWalkers {
   }
 
   configure(cfg: TraceWalkerConfig): void {
+    if (cfg.datasourceUid !== this.cfg.datasourceUid) {
+      // Trace ids, the queue and the API version belong to the previous data source.
+      this.generation++;
+      this.seen.clear();
+      this.queue = [];
+      this.v2 = undefined;
+    }
     this.cfg = cfg;
     if (!cfg.enabled) {
       this.queue = [];

@@ -165,7 +165,8 @@ export const plugin = new PanelPlugin<CityOptions>(CityPanel).setNoPadding().set
       id: 'tracesDatasource',
       path: 'tracesDatasource',
       name: 'Tempo data source',
-      description: 'For "View traces" and trace walkers.',
+      description:
+        'Optional override for "View traces" and trace walkers. Empty (default): the data source of the first Tempo query. Accepts a uid, a name or text with variables, e.g. Tempo - ${env}.',
       defaultValue: D.tracesDatasource,
       category: LINKS,
       editor: DatasourceEditor,
@@ -175,7 +176,8 @@ export const plugin = new PanelPlugin<CityOptions>(CityPanel).setNoPadding().set
       id: 'metricsDatasource',
       path: 'metricsDatasource',
       name: 'Prometheus data source',
-      description: 'For the "Request rate" and "Errors" links. Empty: the data source of the panel.',
+      description:
+        'Optional override for the "Request rate" and "Errors" links. Empty (default): the data source of the first Prometheus query. Accepts a uid, a name or text with variables, e.g. Prometheus - ${env}.',
       defaultValue: D.metricsDatasource,
       category: LINKS,
       editor: DatasourceEditor,

@@ -1,6 +1,6 @@
 {
   "name": "service-city",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Service City: a Tempo service graph as a living low-poly 3D city (three.js core, demo app and CC0 assets)",
   "license": "AGPL-3.0-or-later",
   "author": "mroggia",
