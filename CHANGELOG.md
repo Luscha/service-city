@@ -3,6 +3,27 @@
 All notable changes to Service City. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [semantic versioning](https://semver.org/).
 
+## 1.3.0 (2026-12-14)
+
+### Changed
+
+- *Low power* is now a still city. The 3D scene is drawn only when something visible changes (new
+  data, look or damage, resize, time of day, camera) instead of 20 times a second; walkers, cars,
+  smoke and fire move as sprites rendered from the 3D models, on a 2D canvas above it at 24 fps, and
+  hide behind buildings using the frame's depth. Still frames have shadows again. The auto camera
+  cuts between views instead of flying. Labels, tooltips and the click menu are unchanged.
+- *Redraw interval* and *Overlay fps* options (Performance, low power only): the least time between
+  redraws caused by fire, damage or look changes (default 2 s, 0 for right away), and the sprite
+  frame rate (default 24, 10 to 30) for browsers that spend too much CPU drawing the sprites.
+- In low power, models of one asset kit share one texture, and the shadow map and depth pass are
+  released after each frame: about 8 textures stay on the GPU instead of about 170.
+
+### Fixed
+
+- *Auto* chose full power in Firefox on a Raspberry Pi, which reports its GPU as "Generic Renderer"
+  and has no `navigator.deviceMemory`. A Broadcom WebGL vendor, or "Generic Renderer" from an ARM SoC
+  vendor, now means low power.
+
 ## 1.2.0 (2026-12-14)
 
 ### Added

@@ -247,6 +247,13 @@ export class CityView {
     return added;
   }
 
+  /** Changes when a building's look, scaffolding or pop-in changes what a still frame shows. */
+  visualKey(): string {
+    let k = this.scaffoldsDirty ? '*' : '';
+    for (const [id, v] of this.buildings) k += `${id}${(v.look ?? 'lit')[0]}${v.appear < 1 ? Math.round(v.appear * 4) : ''};`;
+    return k;
+  }
+
   /** Pop-in with a little overshoot for buildings added live. */
   tick(dt: number): void {
     if (this.scaffoldsDirty) this.rebuildScaffolds();

@@ -60,6 +60,8 @@ export class FireSystem {
   readonly settings: FireSettings;
   private fire!: ParticleLayer;
   private smoke!: ParticleLayer;
+  private atlas: THREE.Texture | null = null;
+  private rgba = new Float32Array(4);
   private lights: THREE.PointLight[] = [];
   private damage = new Map<string, Damage>();
   private decalMat!: THREE.MeshBasicMaterial;
@@ -75,6 +77,7 @@ export class FireSystem {
 
   async init(): Promise<void> {
     const atlas = await loadAtlas(this.assetBase);
+    this.atlas = atlas;
     await this.lib.loadAll(FIRE_MODELS);
     this.fire = new ParticleLayer(atlas, 6000, true, false);
     this.smoke = new ParticleLayer(atlas, 4000, false, true);
@@ -139,6 +142,46 @@ export class FireSystem {
       lit++;
     });
     this.stats.lights = lit;
+  }
+
+  /** The particle sprite atlas (4x4 cells, white on alpha), for drawing particles without WebGL. */
+  get atlasImage(): CanvasImageSource | null {
+    return (this.atlas?.image as CanvasImageSource | undefined) ?? null;
+  }
+
+  /** Hide the particle billboards (another renderer draws the particles); they still simulate. */
+  setParticleMeshes(visible: boolean): void {
+    if (!this.fire) return;
+    this.fire.mesh.visible = visible;
+    this.smoke.mesh.visible = visible;
+  }
+
+  /**
+   * Every live particle: position, size and rotation in world units, atlas cell, linear colour and
+   * alpha from the same ramps as the billboards, and whether it blends additively.
+   */
+  forEachParticle(fn: (x: number, y: number, z: number, size: number, rot: number, cell: number, r: number, g: number, b: number, a: number, additive: boolean) => void): void {
+    if (!this.fire) return;
+    const c = this.rgba;
+    for (const [layer, colorOf] of [[this.smoke, smokeColor], [this.fire, fireColor]] as const) {
+      for (let k = 0; k < layer.count; k++) {
+        const t = layer.age[k] / layer.life[k];
+        colorOf(layer.ramp[k], t, layer.alpha[k], c, 0);
+        if (c[3] < 0.004) continue;
+        const size = layer.size[k * 2] + (layer.size[k * 2 + 1] - layer.size[k * 2]) * t;
+        fn(layer.p[k * 3], layer.p[k * 3 + 1], layer.p[k * 3 + 2], size, layer.rot[k * 2], layer.cellIdx[k], c[0], c[1], c[2], c[3], layer.additive);
+      }
+    }
+  }
+
+  /** Changes when the damage on screen changes enough to be worth a new still frame. */
+  visualKey(): string {
+    let k = '';
+    for (const [id, d] of this.damage) {
+      const moving = d.fragments.some((f) => f.v.lengthSq() > 0);
+      k += `${id}:${Math.round(d.level * 10)}:${Math.round(d.u.uFire.value * 4)}:${+d.decal.visible}${+d.debris.visible}${+d.rubble.visible}${+d.scaffold.visible}${d.shell[0]}${+moving};`;
+    }
+    return k;
   }
 
   private emit(v: BuildingView, inc: Incident, dt: number, lod: number): void {

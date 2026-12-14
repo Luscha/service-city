@@ -7,11 +7,11 @@ import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { createLayout } from '../layout/layout';
 import type { CityLayout } from '../layout/types';
 import { healthOf, serviceId, type BuildingState, type Dataset, type Service } from '../model/types';
-import { CarSystem } from '../npc/cars';
+import { CarSystem, DRIVEN_CARS, FIRETRUCK } from '../npc/cars';
 import { IncidentTracker, type Incident } from '../model/incidents';
 import { FireSystem } from '../world/fire';
 import { DIR_VEC, type Dir } from '../layout/types';
-import { loadCharacters } from '../npc/characters';
+import { loadCharacters, type CharacterKit } from '../npc/characters';
 import { WalkerSystem, type Hazard, type WalkerSettings } from '../npc/walkers';
 import { AssetLibrary } from '../world/assets';
 import { CityView, type BuildingView } from '../world/city';
@@ -19,6 +19,8 @@ import { Environment, type ShadowQuality } from '../world/environment';
 import type { FireSettings } from '../world/fire';
 import { AutoCamera, type AutoCameraSettings } from './autoCamera';
 import { Labels, type LabelSettings } from './labels';
+import { StillOverlay, type DepthSnapshot } from './overlay';
+import { bakeSprites } from './sprites';
 
 export interface CityAppOptions {
   /** URL prefix the asset packs are served under. */
@@ -34,7 +36,21 @@ export interface CityAppOptions {
    * antialiasing is a context creation flag.
    */
   lowPower?: boolean;
+  /**
+   * Still city: the 3D scene is drawn only when something in it changes (data, damage, camera,
+   * size, light) and walkers, cars, smoke and fire move as sprites on a 2D canvas above it. The
+   * auto camera cuts between views instead of flying. For GPUs that cannot redraw the scene
+   * every frame. Fixed for the app's lifetime.
+   */
+  still?: boolean;
 }
+
+/** User camera moves redraw the still frame at most this often (ms). */
+const STILL_CAMERA_MS = 500;
+/** Default sprite frame rate in still mode. */
+const STILL_FPS = 24;
+/** Shadow map size for still frames: one shadow pass per frame, released right after. */
+const STILL_SHADOWS: ShadowQuality = 'low';
 
 /** Fixed hour, or 'clock' to follow local time. */
 export type TimeOfDay = number | 'clock';
@@ -91,15 +107,37 @@ export class CityApp {
   shadowHz = 30;
   private shadowClock = 0;
   readonly lowPower: boolean;
-  /** Render rate cap; 0 renders on every animation frame. */
+  readonly still: boolean;
+  /** Still mode: overlay, the camera of the frame on screen, and what triggered redraws. */
+  private stillView: {
+    overlay: StillOverlay;
+    cam: THREE.PerspectiveCamera;
+    dirty: boolean;
+    changed: boolean;
+    key: string;
+    keyClock: number;
+    labelClock: number;
+    hour: number;
+    last: number;
+  } | null = null;
+  /** Still-mode counters, for measurements. */
+  readonly stillStats = { renders: 0, renderMs: 0, depthMs: 0, bakeMs: 0, bakes: 0 };
+  /** Shadows in still frames; takes effect on the next setShadowQuality(). */
+  stillShadows = true;
+  /** Still mode: minimum seconds between redraws caused by damage and look changes (0: right away). */
+  redrawInterval = 2;
+  private kit: CharacterKit | null = null;
+  /** Render rate cap (in still mode, the sprite rate); 0 renders on every animation frame. */
   maxFps = 0;
   private frameDebt = 0;
   private lastFrame = 0;
 
   constructor(private container: HTMLElement, opts: CityAppOptions) {
     this.lowPower = opts.lowPower ?? false;
+    this.still = opts.still ?? false;
     const low = this.lowPower;
-    this.renderer = new THREE.WebGLRenderer({ antialias: !low, powerPreference: low ? 'low-power' : 'high-performance' });
+    // Sprites are keyed out of an aliased render, so still mode has no antialiasing either.
+    this.renderer = new THREE.WebGLRenderer({ antialias: !low && !this.still, powerPreference: low ? 'low-power' : 'high-performance' });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, opts.pixelRatioCap ?? 2));
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.AgXToneMapping;
@@ -110,20 +148,24 @@ export class CityApp {
     container.appendChild(this.renderer.domElement);
     this.renderer.domElement.style.display = 'block';
 
-    this.lib = new AssetLibrary(opts.assetBase, this.renderer.capabilities.getMaxAnisotropy());
+    this.lib = new AssetLibrary(opts.assetBase, this.renderer.capabilities.getMaxAnisotropy(), low || this.still);
     this.env = new Environment(this.scene, this.renderer);
     if (low) {
       this.env.setShadowQuality('off');
       this.maxFps = 20;
     }
+    if (this.still) {
+      this.env.setShadowQuality(STILL_SHADOWS);
+      this.maxFps = STILL_FPS;
+    }
     this.city = new CityView(this.lib);
     this.cars = new CarSystem(this.lib);
     this.fire = new FireSystem(this.lib, opts.assetBase, low ? { ...opts.fire, maxLights: 0, shells: false } : opts.fire);
     this.scene.add(this.city.root, this.cars.group, this.fire.group);
-    this.walkerOpts = opts.walkers ?? {};
+    this.walkerOpts = this.still ? { ...opts.walkers, animate: false, shadows: false } : opts.walkers ?? {};
 
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
-    this.controls.enableDamping = true;
+    this.controls.enableDamping = !this.still;
     this.controls.dampingFactor = 0.08;
     this.controls.minDistance = 2.2;
     this.controls.maxPolarAngle = MAX_POLAR;
@@ -138,10 +180,24 @@ export class CityApp {
         groundAt: (x, z) => this.city.terrain?.height(x, z) ?? 0,
         limits: () => ({ minDistance: this.controls.minDistance, maxDistance: this.controls.maxDistance, minPolar: this.controls.minPolarAngle, maxPolar: this.controls.maxPolarAngle }),
       },
-      opts.autoCamera,
+      this.still ? { ...opts.autoCamera, cuts: true } : opts.autoCamera,
     );
     this.auto.attach(this.renderer.domElement);
     this.labels = new Labels(container, opts.labels);
+    if (this.still) {
+      this.stillView = {
+        overlay: new StillOverlay(container, this.renderer.domElement),
+        cam: this.camera.clone(),
+        dirty: true,
+        changed: false,
+        key: '',
+        keyClock: 0,
+        labelClock: 0,
+        hour: NaN,
+        last: -Infinity,
+      };
+      this.cars.group.visible = false;
+    }
 
     this.resizeObs = new ResizeObserver(() => this.resize());
     this.resizeObs.observe(container);
@@ -158,8 +214,14 @@ export class CityApp {
   async init(): Promise<void> {
     await this.fire.init();
     const kit = await loadCharacters(this.lib);
+    this.kit = kit;
     this.walkers = new WalkerSystem(kit, this.walkerOpts);
     this.scene.add(this.walkers.group);
+    if (this.still) {
+      this.walkers.group.visible = false;
+      this.fire.setParticleMeshes(false);
+      await this.lib.loadAll([...DRIVEN_CARS, FIRETRUCK]);
+    }
   }
 
   /**
@@ -172,7 +234,7 @@ export class CityApp {
       const layout = createLayout(ds.services, { previous: grow && this.layout ? this.layout : undefined, styles: ds.styles });
       this.states = new Map(ds.services.map((s: Service) => [serviceId(s), healthOf(s)]));
       this.services = new Map(ds.services.map((s) => [serviceId(s), s]));
-      const added = await this.city.update(layout, this.states, grow && !!this.layout);
+      const added = await this.city.update(layout, this.states, grow && !!this.layout && !this.still);
       if (this.disposed) return [];
       this.layout = layout;
       this.dataset = ds;
@@ -191,6 +253,7 @@ export class CityApp {
       this.controls.maxDistance = Math.max(layout.bounds.maxX - layout.bounds.minX, layout.bounds.maxZ - layout.bounds.minZ) * 2.4;
       if (!this.framed || !grow) this.frame();
       this.framed = true;
+      this.invalidate();
       return added;
     };
     const p = this.pending.then(run);
@@ -223,6 +286,7 @@ export class CityApp {
       for (const [id, v] of this.city.buildings) v.state = this.states.get(id) ?? v.state;
       this.cars.hotspots = Object.values(this.layout.buildings).map((b) => ({ x: b.cx, z: b.cz, w: Math.log10(1 + (this.services.get(b.serviceId)?.requestRate ?? 1)) }));
       this.walkers?.setData(this.layout, ds.edges);
+      this.invalidate();
       return [];
     };
     const p = this.pending.then(run);
@@ -284,13 +348,20 @@ export class CityApp {
     this.controls.update();
   }
 
+  /** Still mode: redraw the 3D frame on the next tick. */
+  invalidate(): void {
+    if (this.stillView) this.stillView.dirty = true;
+  }
+
   setToneMapping(t: ToneMap, exposure: number): void {
     this.renderer.toneMapping = TONE[t];
     this.renderer.toneMappingExposure = exposure;
+    this.invalidate();
   }
 
   setShadowQuality(q: ShadowQuality): void {
-    this.env.setShadowQuality(this.lowPower ? 'off' : q);
+    this.env.setShadowQuality(this.still ? (this.stillShadows ? STILL_SHADOWS : 'off') : this.lowPower ? 'off' : q);
+    this.invalidate();
   }
 
   setAO(on: boolean): void {
@@ -311,6 +382,7 @@ export class CityApp {
   setTimeOfDay(t: TimeOfDay): void {
     this.timeOfDay = t;
     this.env.setHour(t === 'clock' ? localHour() : t);
+    this.invalidate();
   }
 
   start(): void {
@@ -334,6 +406,7 @@ export class CityApp {
       this.clock.update();
       this.lastFrame = performance.now();
       this.frameDebt = 0;
+      this.invalidate();
       const loop = (now: number) => {
         this.raf = requestAnimationFrame(loop);
         if (this.maxFps > 0) {
@@ -371,11 +444,17 @@ export class CityApp {
       this.clockTimer = 30;
       this.env.setHour(localHour());
     }
+    const view = this.stillView?.cam ?? this.camera;
     this.city.tick(dt);
     this.cars.update(dt);
     this.updateIncidents(dt);
-    this.walkers?.update(dt, this.camera);
-    this.fire.update(dt, this.camera, this.debugScene?.buildings ?? this.city.buildings, this.debugScene?.incidents ?? this.incidents.incidents);
+    this.walkers?.update(dt, view);
+    this.fire.update(dt, view, this.debugScene?.buildings ?? this.city.buildings, this.debugScene?.incidents ?? this.incidents.incidents);
+    if (this.stillView) {
+      this.stillTick(dt);
+      this.frameMs = this.frameMs * 0.95 + (performance.now() - t0) * 0.05;
+      return;
+    }
     this.shadowClock -= dt;
     if (this.shadowClock <= 0) {
       this.shadowClock += 1 / this.shadowHz;
@@ -386,6 +465,109 @@ export class CityApp {
     else this.renderer.render(this.scene, this.camera);
     this.labels.update(dt, this.camera, { layout: this.layout, services: this.services, incidents: this.incidents.incidents, thresholds: this.incidents.thresholds, focus: this.auto.focus });
     this.frameMs = this.frameMs * 0.95 + (performance.now() - t0) * 0.05;
+  }
+
+  /** Still mode, once per sprite frame: redraw the 3D frame if something asks for it, then the sprites. */
+  private stillTick(dt: number): void {
+    const s = this.stillView!;
+    const now = performance.now();
+    if ((s.keyClock -= dt) <= 0) {
+      s.keyClock = Math.min(0.5, this.redrawInterval);
+      const key = `${this.city.visualKey()}|${this.fire.visualKey()}`;
+      if (key !== s.key) {
+        s.key = key;
+        s.changed = true;
+      }
+      if (this.timeOfDay === 'clock' && Math.abs(localHour() - s.hour) >= 1 / 30) s.dirty = true;
+    }
+    this.camera.updateMatrixWorld();
+    const moved = !this.camera.matrixWorld.equals(s.cam.matrixWorld) || !this.camera.projectionMatrix.equals(s.cam.projectionMatrix);
+    const due = s.dirty || (moved && (this.auto.active || now - s.last >= STILL_CAMERA_MS)) || (s.changed && now - s.last >= this.redrawInterval * 1000);
+    if (due && this.layout) this.renderStill();
+    else if ((s.labelClock -= dt) <= 0) this.stillLabels();
+    s.overlay.draw(s.cam, this.walkers, this.cars, this.fire);
+  }
+
+  private stillLabels(): void {
+    const s = this.stillView!;
+    s.labelClock = 1;
+    this.labels.update(1, s.cam, { layout: this.layout, services: this.services, incidents: this.incidents.incidents, thresholds: this.incidents.thresholds, focus: this.auto.focus });
+  }
+
+  /**
+   * One still frame: sprites (re)baked when the light has changed, the scene with a one-off shadow
+   * map, then a half-size depth pass read back for sprite occlusion. Nothing of either pass stays
+   * on the GPU.
+   */
+  private renderStill(): void {
+    const s = this.stillView!;
+    const r = this.renderer;
+    const t0 = performance.now();
+    s.hour = this.timeOfDay === 'clock' ? localHour() : this.timeOfDay;
+    const sp = s.overlay.sprites;
+    if (this.kit && (!sp || Math.abs(sp.hour - s.hour) >= 1)) {
+      s.overlay.sprites = bakeSprites(r, this.env, s.hour, this.kit, this.lib, [...DRIVEN_CARS, FIRETRUCK]);
+      this.stillStats.bakeMs = s.overlay.sprites.ms;
+      this.stillStats.bakes++;
+      // The 3D walkers are never drawn in still mode: their buffers go until the next bake.
+      for (const p of this.kit.protos) {
+        p.scene.traverse((o) => {
+          const m = o as THREE.Mesh;
+          if (!m.isMesh) return;
+          m.geometry.dispose();
+          for (const mat of Array.isArray(m.material) ? m.material : [m.material]) (mat as THREE.MeshStandardMaterial).map?.dispose();
+        });
+      }
+      this.sizeRenderer();
+    }
+    r.shadowMap.needsUpdate = this.env.sun.castShadow;
+    r.render(this.scene, this.camera);
+    const t1 = performance.now();
+    s.overlay.depth = s.overlay.occlusion ? this.depthSnapshot() : null;
+    if (this.env.sun.shadow.map) {
+      this.env.sun.shadow.map.dispose();
+      this.env.sun.shadow.map = null;
+    }
+    this.camera.updateMatrixWorld();
+    s.cam.copy(this.camera);
+    s.cam.matrixWorldInverse.copy(this.camera.matrixWorldInverse);
+    s.cam.projectionMatrixInverse.copy(this.camera.projectionMatrixInverse);
+    s.dirty = false;
+    s.changed = false;
+    s.last = performance.now();
+    this.stillLabels();
+    this.stillStats.renders++;
+    this.stillStats.renderMs = t1 - t0;
+    this.stillStats.depthMs = s.last - t1;
+  }
+
+  /** Half-size depth of the scene without the sky (walkers, cars and particles are hidden in still mode). */
+  private depthSnapshot(): DepthSnapshot {
+    const r = this.renderer;
+    const size = r.getDrawingBufferSize(new THREE.Vector2());
+    const w = Math.max(1, Math.floor(size.x / 2)), h = Math.max(1, Math.floor(size.y / 2));
+    const rt = new THREE.WebGLRenderTarget(w, h, { depthBuffer: true, generateMipmaps: false });
+    const mat = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking });
+    const prevColor = r.getClearColor(new THREE.Color()), prevAlpha = r.getClearAlpha();
+    const prevSky = this.env.sky.visible;
+    try {
+      this.scene.overrideMaterial = mat;
+      this.env.sky.visible = false;
+      r.setRenderTarget(rt);
+      r.setClearColor(0xffffff, 1);
+      r.clear();
+      r.render(this.scene, this.camera);
+      const data = new Uint8Array(w * h * 4);
+      r.readRenderTargetPixels(rt, 0, 0, w, h, data);
+      return { data, w, h, near: this.camera.near, far: this.camera.far };
+    } finally {
+      this.scene.overrideMaterial = null;
+      this.env.sky.visible = prevSky;
+      r.setRenderTarget(null);
+      r.setClearColor(prevColor, prevAlpha);
+      rt.dispose();
+      mat.dispose();
+    }
   }
 
   private incidentClock = 0;
@@ -444,18 +626,29 @@ export class CityApp {
   }
 
   resize(): void {
-    const w = this.container.clientWidth || 1, h = this.container.clientHeight || 1;
-    this.renderer.setSize(w, h);
+    const { w, h } = this.sizeRenderer();
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
     this.composer?.setSize(w, h);
     if (!this.userMoved && this.layout && !this.auto?.active) this.frame();
+    // A resized canvas is blank: redraw now rather than show an empty frame until the next tick.
+    if (this.stillView && this.layout && !this.disposed) this.renderStill();
+  }
+
+  private sizeRenderer(): { w: number; h: number } {
+    const w = this.container.clientWidth || 1, h = this.container.clientHeight || 1;
+    this.renderer.setSize(w, h);
+    if (this.stillView) {
+      const size = this.renderer.getDrawingBufferSize(new THREE.Vector2());
+      this.stillView.overlay.resize(size.x, size.y);
+    }
+    return { w, h };
   }
 
   /** Building under a canvas-relative pointer position (NDC), for tooltips/drill-down. */
   pick(ndc: THREE.Vector2): string | null {
     const ray = new THREE.Raycaster();
-    ray.setFromCamera(ndc, this.camera);
+    ray.setFromCamera(ndc, this.stillView?.cam ?? this.camera);
     const objs = [...this.city.buildings.values()].map((b) => b.object);
     const hit = ray.intersectObjects(objs, true)[0];
     return (hit?.object.userData.serviceId as string | undefined) ?? null;
@@ -479,6 +672,9 @@ export class CityApp {
     document.removeEventListener('visibilitychange', this.syncLoop);
     this.auto.detach();
     this.labels.dispose();
+    this.stillView?.overlay.dispose();
+    this.stillView = null;
+    this.kit = null;
     this.controls.dispose();
     this.city.dispose();
     disposeTree(this.scene);

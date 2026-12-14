@@ -7,14 +7,14 @@ import { AutoCamera } from './autoCamera';
 
 const DEBUG = (globalThis as { process?: { env: Record<string, string | undefined> } }).process?.env.DEBUG_CAM;
 
-function rig(seed: number) {
+function rig(seed: number, cuts = false) {
   const ds = generateDataset(seed, 45);
   const layout = createLayout(ds.services);
   const incidents = new IncidentTracker();
   incidents.settle(ds.services);
   const cam = new AutoCamera(
     { layout: () => layout, incidents: () => incidents.incidents, groundAt: () => 0, limits: () => ({ minDistance: 2.2, maxDistance: 160, minPolar: 0.12, maxPolar: 1.38 }) },
-    { enabled: true },
+    { enabled: true, cuts },
   );
   const camera = new THREE.PerspectiveCamera(32, 16 / 9, 0.5, 2000);
   camera.position.set(60, 40, 60);
@@ -80,5 +80,26 @@ describe('auto camera', () => {
     }
     expect(cam.focus).toBe(id);
     expect(t).toBeLessThan(cam.settings.minShot + 18.1);
+  });
+
+  it('with cuts, holds each view still and jumps between shots, never to street level', () => {
+    const { cam, camera, controls } = rig(7, true);
+    const prev = new THREE.Vector3();
+    let cutCount = 0, moving = 0;
+    const kinds = new Set<string>();
+    for (let f = 0; f < 10 * 240; f++) {
+      cam.update(0.1, camera, controls);
+      kinds.add(cam.kind!);
+      const step = camera.position.distanceTo(prev);
+      if (f > 0 && step > 1e-6) {
+        if (step > 0.5) cutCount++;
+        else moving++;
+      }
+      prev.copy(camera.position);
+    }
+    expect(moving).toBe(0);
+    expect(cutCount).toBeGreaterThan(10);
+    expect(kinds.has('street')).toBe(false);
+    expect(kinds.has('incident')).toBe(true);
   });
 });

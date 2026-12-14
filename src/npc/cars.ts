@@ -9,11 +9,15 @@ export const CAR_MODELS = ['sedan', 'taxi', 'suv', 'van', 'hatchback-sports', 'd
   (n) => `kenney-car-kit/${n}`,
 );
 
+/** Models that drive around (truck and garbage truck are loaded but never picked). */
+export const DRIVEN_CARS = CAR_MODELS.slice(0, -2);
+
 const LANE = 0.2;
 const SPEED = 0.85;
 
 interface Car {
   obj: THREE.Object3D;
+  model: string;
   tile: RoadTile;
   /** Direction of travel when entering the tile. */
   din: Dir;
@@ -89,7 +93,7 @@ export class CarSystem {
       const dout = dirs[Math.floor(this.rnd() * dirs.length)];
       const din = dout;
       if (this.cars.some((c) => c.tile === tile)) continue;
-      const model = CAR_MODELS[Math.floor(this.rnd() * (CAR_MODELS.length - 2))];
+      const model = DRIVEN_CARS[Math.floor(this.rnd() * DRIVEN_CARS.length)];
       const obj = this.lib.get(model).scene.clone(true);
       obj.scale.setScalar(CAR_SCALE);
       obj.traverse((o) => {
@@ -97,7 +101,7 @@ export class CarSystem {
         o.receiveShadow = true;
       });
       this.group.add(obj);
-      const car: Car = { obj, tile, din, dout, t: this.rnd(), len: 1, speed: SPEED * (0.85 + this.rnd() * 0.3), wait: 0, heading: new THREE.Vector3() };
+      const car: Car = { obj, model, tile, din, dout, t: this.rnd(), len: 1, speed: SPEED * (0.85 + this.rnd() * 0.3), wait: 0, heading: new THREE.Vector3() };
       car.len = this.curveLength(car);
       this.cars.push(car);
     }
@@ -298,7 +302,7 @@ export class CarSystem {
     obj.scale.setScalar(CAR_SCALE);
     obj.traverse((o) => (o.castShadow = true));
     this.group.add(obj);
-    const car: Car = { obj, tile: start, din: first, dout: first, t: 0, len: 1, speed: SPEED * 1.25, wait: 0, heading: new THREE.Vector3(), route, parkTile: target, parkDir };
+    const car: Car = { obj, model: FIRETRUCK, tile: start, din: first, dout: first, t: 0, len: 1, speed: SPEED * 1.25, wait: 0, heading: new THREE.Vector3(), route, parkTile: target, parkDir };
     car.len = this.curveLength(car);
     this.cars.push(car);
     this.trucks.set(id, car);
@@ -315,9 +319,14 @@ export class CarSystem {
     c.leaving = 0;
   }
 
+  /** Calls `fn` for every car on the road: model, position, heading (radians) and 0..1 size. */
+  forEachCar(fn: (model: string, pos: THREE.Vector3, yaw: number, scale: number) => void): void {
+    for (const c of this.cars) fn(c.model, c.obj.position, c.obj.rotation.y, c.obj.scale.x / CAR_SCALE);
+  }
+
   truckIds(): string[] {
     return [...this.trucks.keys()];
   }
 }
 
-const FIRETRUCK = 'kenney-car-kit/firetruck';
+export const FIRETRUCK = 'kenney-car-kit/firetruck';

@@ -19,9 +19,14 @@ export interface AutoCameraSettings {
   resumeAfter: number;
   /** No shot is cut shorter than this (seconds), not even for a new fire. */
   minShot: number;
+  /**
+   * Hard cuts between fixed views instead of camera moves (for renderers that cannot redraw every
+   * frame). Street shots are skipped: walker sprites are drawn for a raised view.
+   */
+  cuts: boolean;
 }
 
-export const DEFAULT_AUTO_CAMERA: AutoCameraSettings = { enabled: false, resumeAfter: 20, minShot: 8 };
+export const DEFAULT_AUTO_CAMERA: AutoCameraSettings = { enabled: false, resumeAfter: 20, minShot: 8, cuts: false };
 
 export interface AutoCameraHost {
   layout(): CityLayout | null;
@@ -34,6 +39,8 @@ export interface AutoCameraHost {
 
 type ShotKind = 'orbit' | 'district' | 'flyover' | 'street' | 'incident';
 
+
+const TOURING: [ShotKind, number][] = [['orbit', 1], ['district', 1], ['flyover', 1.3], ['street', 1]];
 
 type PoseFn = (t: number, out: Pose) => Pose;
 
@@ -64,6 +71,8 @@ interface Shot {
 
 /** Street shots look almost level, a little below OrbitControls' own limit (the app eases it back). */
 export const STREET_POLAR = 1.47;
+/** Where in a shot a cut holds the camera, as a fraction of the shot's duration. */
+const CUT_AT = 0.35;
 const easeInOut = (u: number) => (u < 0.5 ? 4 * u * u * u : 1 - Math.pow(-2 * u + 2, 3) / 2);
 const wrapPi = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
 const _p = new THREE.Vector3();
@@ -197,7 +206,7 @@ export class AutoCamera {
         this.begin(this.next(), (t, o) => this.evalTrack(prev, t0 + t, o));
       }
     }
-    this.evalTrack(this.track!, this.t, this.pose);
+    this.evalTrack(this.track!, this.settings.cuts ? this.track!.shot.duration * CUT_AT : this.t, this.pose);
     poseToPosition(this.pose, camera.position);
     camera.lookAt(this.pose.target);
     controls.target.copy(this.pose.target);
@@ -217,6 +226,10 @@ export class AutoCamera {
     if (shot.focus) {
       this.recent = [shot.focus, ...this.recent.filter((x) => x !== shot.focus)].slice(0, 3);
       if (shot.focus === this.urgent) this.urgent = null;
+    }
+    if (this.settings.cuts) {
+      this.track = { shot, from, turns: 0, trans: 0, lift: null };
+      return;
     }
     const f0 = from(0, newPose());
     const s0 = shot.pose(0, newPose());
@@ -314,7 +327,7 @@ export class AutoCamera {
       weights.push({ w: base / (seen === -1 ? 1 : 4 - seen), make: () => this.incidentShot(b, inc) });
     }
     if (this.lastKind === 'incident') for (const x of weights) x.w *= 0.5;
-    const touring: [ShotKind, number][] = [['orbit', 1], ['district', 1], ['flyover', 1.3], ['street', 1]];
+    const touring = TOURING.filter(([kind]) => !(this.settings.cuts && kind === 'street'));
     let tourTotal = 0;
     for (const [kind, w] of touring) if (kind !== this.lastKind) tourTotal += w;
     // Incidents get at most half of the picks, however many there are, so the tour still tours.

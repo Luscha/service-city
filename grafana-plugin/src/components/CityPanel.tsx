@@ -84,6 +84,7 @@ const City = (props: Props & { power: PowerDecision }) => {
       assetBase: assetBase(),
       pixelRatioCap: options.pixelRatio,
       lowPower: power.power === 'low',
+      still: power.power === 'low',
       walkers: {
         maxWalkers: options.maxWalkers,
         animHz: options.animHz,
@@ -157,6 +158,10 @@ const City = (props: Props & { power: PowerDecision }) => {
       app.walkers.setShadows(options.walkerShadows);
     }
     app.cars.setCount(options.cars);
+    if (app.still) {
+      app.redrawInterval = options.redrawInterval;
+      app.maxFps = options.overlayFps;
+    }
   }, [ready, options, theme]);
 
   const roles = useMemo(() => framesByRole(data.series, options), [data.series, options]);

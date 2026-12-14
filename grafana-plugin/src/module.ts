@@ -262,10 +262,30 @@ export const plugin = new PanelPlugin<CityOptions>(CityPanel).setNoPadding().set
       path: 'powerMode',
       name: 'Power mode',
       description:
-        'Low power is for weak GPUs such as a Raspberry Pi: pixel ratio 1, no antialiasing, shadows or fire lights, at most 30 walkers, 300 particles and 6 cars, no shell cut-outs on burnt buildings, 20 fps. It overrides the options below without changing them. Auto picks it on mobile and software GPUs (V3D, Mali, Adreno, llvmpipe, ...) or with 4 GB of memory or less.',
+        'Low power is a still city for weak GPUs such as a Raspberry Pi: the 3D scene is drawn only when something in it changes (new data, damage, camera, size) and walkers, cars, smoke and fire move as sprites on top of it at 24 fps. The auto camera cuts between views instead of flying. Pixel ratio 1, no antialiasing or fire lights, at most 30 walkers, 300 particles and 6 cars. It overrides the options below without changing them. Auto picks it on mobile and software GPUs (V3D, Broadcom, Mali, Adreno, llvmpipe, ...) or with 4 GB of memory or less.',
       defaultValue: D.powerMode,
       category: PERF,
       editor: PowerEditor,
+    })
+    .addSliderInput({
+      path: 'redrawInterval',
+      name: 'Redraw interval (s)',
+      description:
+        'Low power (still city) only: the least time between two redraws of the 3D picture caused by fires, damage or a building changing look. 0 redraws as soon as something changes. New data, a resize, the time of day and auto-camera cuts always redraw right away; dragging the camera redraws at most twice a second.',
+      defaultValue: D.redrawInterval,
+      category: PERF,
+      settings: { min: 0, max: 30, step: 1 },
+      showIf: (o) => o.powerMode !== 'full',
+    })
+    .addSliderInput({
+      path: 'overlayFps',
+      name: 'Overlay fps',
+      description:
+        'Low power (still city) only: frame rate of the walkers, cars, smoke and fire drawn over the still picture. Lower it if the browser spends too much CPU drawing them.',
+      defaultValue: D.overlayFps,
+      category: PERF,
+      settings: { min: 10, max: 30, step: 1 },
+      showIf: (o) => o.powerMode !== 'full',
     })
     .addSliderInput({
       path: 'maxWalkers',

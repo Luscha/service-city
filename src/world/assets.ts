@@ -24,8 +24,14 @@ export class AssetLibrary {
   private loader = new GLTFLoader();
   private cache = new Map<string, Promise<Proto>>();
   private ready = new Map<string, Proto>();
+  /** kit/texture name/size -> the one texture every model of that kit uses. */
+  private shared = new Map<string, THREE.Texture>();
 
-  constructor(private baseUrl: string, private maxAnisotropy = 4) {}
+  /**
+   * With `shareTextures`, models of one kit share a single copy of the kit's texture: each Kenney
+   * file embeds the same colour map, which otherwise ends up on the GPU once per model.
+   */
+  constructor(private baseUrl: string, private maxAnisotropy = 4, private shareTextures = false) {}
 
   url(id: string): string {
     const info = MODELS[id];
@@ -75,6 +81,7 @@ export class AssetLibrary {
       });
     }
     for (const t of textures) t.dispose();
+    this.shared.clear();
     this.ready.clear();
     this.cache.clear();
   }
@@ -87,15 +94,26 @@ export class AssetLibrary {
       const mesh = o as THREE.Mesh;
       if (!mesh.isMesh) return;
       const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
-      for (const m of mats) this.tuneMaterial(m);
+      for (const m of mats) this.tuneMaterial(id, m);
       if ((mesh as THREE.SkinnedMesh).isSkinnedMesh) return;
       parts.push({ geometry: mesh.geometry, material: mats[0], matrix: mesh.matrixWorld.clone() });
     });
     return { id, scene, parts, animations: gltf.animations };
   }
 
-  private tuneMaterial(m: THREE.Material): void {
+  private tuneMaterial(id: string, m: THREE.Material): void {
     const sm = m as THREE.MeshStandardMaterial;
+    if (sm.map && this.shareTextures) {
+      const t = sm.map;
+      const img = t.image as { width?: number; height?: number } | undefined;
+      const key = [id.split('/')[0], t.name, img?.width, img?.height, t.magFilter, t.minFilter, t.wrapS, t.wrapT, t.flipY, t.channel, t.matrix.elements.join()].join('|');
+      const first = this.shared.get(key);
+      if (!first) this.shared.set(key, t);
+      else if (first !== t) {
+        t.dispose();
+        sm.map = first;
+      }
+    }
     if (sm.map) {
       sm.map.anisotropy = this.maxAnisotropy;
       sm.map.colorSpace = THREE.SRGBColorSpace;

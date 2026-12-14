@@ -48,6 +48,10 @@ export interface CityOptions {
 
   /** Low overrides the performance options below for weak GPUs; auto picks it from the GPU. */
   powerMode: PowerMode;
+  /** Still city: least seconds between redraws caused by fire, damage or look changes. */
+  redrawInterval: number;
+  /** Still city: sprite frame rate. */
+  overlayFps: number;
   maxWalkers: number;
   animHz: number;
   lodNear: number;
@@ -95,6 +99,8 @@ export const DEFAULT_OPTIONS: CityOptions = {
   timeMode: 'fixed',
   hour: 10.5,
   powerMode: 'auto',
+  redrawInterval: 2,
+  overlayFps: 24,
   maxWalkers: 160,
   animHz: 30,
   lodNear: 18,

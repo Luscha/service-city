@@ -30,6 +30,9 @@ const mockApp = {
   cars: { setCount: jest.fn() },
   services: new Map(),
   pickAt: jest.fn(),
+  still: false,
+  redrawInterval: 2,
+  maxFps: 0,
 };
 
 jest.mock('@city/app/cityApp', () => ({ CityApp: jest.fn(() => mockApp) }));
@@ -229,7 +232,7 @@ describe('CityPanel power mode', () => {
   const CityAppMock = jest.requireMock('@city/app/cityApp').CityApp as jest.Mock;
   const ctorOpts = () => CityAppMock.mock.calls.at(-1)?.[1];
 
-  it('low power caps the performance options and remounts the city when the mode changes', async () => {
+  it('low power is a still city with capped performance options, and a mode change remounts the city', async () => {
     CityAppMock.mockClear();
     mockApp.dispose.mockClear();
     mockApp.cars.setCount.mockClear();
@@ -250,6 +253,7 @@ describe('CityPanel power mode', () => {
     });
     expect(ctorOpts()).toMatchObject({
       lowPower: true,
+      still: true,
       pixelRatioCap: 1,
       walkers: { maxWalkers: 30, shadows: false },
       fire: { budget: 300 },
@@ -263,9 +267,34 @@ describe('CityPanel power mode', () => {
     expect(CityAppMock).toHaveBeenCalledTimes(2);
     expect(ctorOpts()).toMatchObject({
       lowPower: false,
+      still: false,
       pixelRatioCap: DEFAULT_OPTIONS.pixelRatio,
       walkers: { maxWalkers: DEFAULT_OPTIONS.maxWalkers },
     });
     expect(mockApp.cars.setCount).toHaveBeenLastCalledWith(DEFAULT_OPTIONS.cars);
+  });
+
+  it('passes the redraw interval and overlay fps to a still city', async () => {
+    mockApp.still = true;
+    const props = {
+      data: dataOf(LoadingState.Done),
+      options: { ...DEFAULT_OPTIONS, powerMode: 'low' as const, redrawInterval: 0, overlayFps: 12 },
+      width: 600,
+      height: 400,
+      id: 1,
+      timeRange: getDefaultTimeRange(),
+      replaceVariables: (v: string) => v,
+    } as unknown as React.ComponentProps<typeof CityPanel>;
+    try {
+      await act(async () => {
+        render(<CityPanel {...props} />);
+      });
+      await waitFor(() => expect(mockApp.maxFps).toBe(12));
+      expect(mockApp.redrawInterval).toBe(0);
+    } finally {
+      mockApp.still = false;
+      mockApp.redrawInterval = 2;
+      mockApp.maxFps = 0;
+    }
   });
 });

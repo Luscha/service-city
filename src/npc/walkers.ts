@@ -19,6 +19,22 @@ export interface WalkerSettings {
   /** Beyond this distance poses update once a second. */
   lodFar: number;
   shadows: boolean;
+  /** Skinned animation; off when walkers are drawn as sprites and the 3D figures are never shown. */
+  animate: boolean;
+}
+
+export type WalkerPoseKind = 'walk' | 'sprint' | 'idle' | 'sit';
+
+/** What a sprite needs to draw a walker; one object is reused for every walker of a pass. */
+export interface WalkerPose {
+  variant: number;
+  pos: THREE.Vector3;
+  yaw: number;
+  /** 0..1 pop-in and fade-out size. */
+  scale: number;
+  kind: WalkerPoseKind;
+  /** 0..1 position in the gait cycle, from distance walked so feet stay planted. */
+  phase: number;
 }
 
 export const DEFAULT_WALKER_SETTINGS: WalkerSettings = {
@@ -29,6 +45,7 @@ export const DEFAULT_WALKER_SETTINGS: WalkerSettings = {
   lodNear: 18,
   lodFar: 55,
   shadows: true,
+  animate: true,
 };
 
 class Path {
@@ -180,6 +197,7 @@ export class WalkerSystem {
   private hazardDoors = new Set<number>();
   private watchTimer = 0;
   readonly stats: WalkerStats = { active: 0, animated: 0, edgeSpawnRate: 0, clipSpeed: 0 };
+  private pose: WalkerPose = { variant: 0, pos: new THREE.Vector3(), yaw: 0, scale: 1, kind: 'walk', phase: 0 };
   /** Service-graph walker spawn multiplier; lowered while trace walkers carry the story. */
   edgeDensity = 1;
 
@@ -347,7 +365,9 @@ export class WalkerSystem {
       let interval = 1 / st.animHz;
       if (dist > st.lodFar) interval = 1;
       else if (dist > st.lodNear) interval = 4 / st.animHz;
-      if (visible && w.animAcc >= interval) {
+      if (!st.animate) {
+        w.animAcc = 0;
+      } else if (visible && w.animAcc >= interval) {
         w.mixer.update(w.animAcc);
         w.animAcc = 0;
         animated++;
@@ -357,6 +377,26 @@ export class WalkerSystem {
     }
     this.stats.animated = animated;
     this.stats.active = this.activeCount();
+  }
+
+  /** Calls `fn` for every active walker with a reused pose object. */
+  forEachPose(fn: (p: WalkerPose) => void): void {
+    const p = this.pose;
+    const walkStride = this.kit.walkSpeed * CHARACTER_SCALE * this.kit.walk.duration;
+    const sprintStride = this.kit.sprintSpeed * CHARACTER_SCALE * this.kit.sprint.duration;
+    for (const w of this.walkers) {
+      if (!w.active) continue;
+      p.variant = w.variant;
+      p.pos.copy(w.obj.position);
+      p.yaw = w.obj.rotation.y;
+      p.scale = w.obj.scale.x / CHARACTER_SCALE;
+      const moving = w.mode === 'walk' || w.mode === 'appear';
+      p.kind = w.mode === 'sit' ? 'sit' : !moving ? 'idle' : w.running ? 'sprint' : 'walk';
+      const stride = p.kind === 'sprint' ? sprintStride : walkStride;
+      // Offset by variant so walkers leaving the same door are out of step.
+      p.phase = stride > 0 ? (((w.s + w.variant * 0.37) / stride) % 1 + 1) % 1 : 0;
+      fn(p);
+    }
   }
 
   setShadows(on: boolean): void {

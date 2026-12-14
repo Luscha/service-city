@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { decidePower, weakRenderer } from './power';
+import { decidePower, weakGpu, weakRenderer } from './power';
 
 describe('weakRenderer', () => {
   it.each([
@@ -29,6 +29,35 @@ describe('weakRenderer', () => {
   });
 });
 
+describe('weakGpu', () => {
+  it('Firefox on a Raspberry Pi: sanitized renderer, Broadcom vendor', () => {
+    expect(weakGpu('Generic Renderer', 'Broadcom')).toBe('Broadcom');
+  });
+
+  it('a Broadcom vendor is weak whatever the renderer says', () => {
+    expect(weakGpu('Mesa', 'Broadcom')).toBe('Broadcom');
+  });
+
+  it.each(['ARM', 'Qualcomm', 'Imagination Technologies'])('Generic Renderer with vendor %s is weak', (vendor) => {
+    expect(weakGpu('Generic Renderer', vendor)).toMatch(/\(Generic Renderer\)$/);
+  });
+
+  it('a renderer match still wins and a weak family in the vendor counts', () => {
+    expect(weakGpu('V3D 4.2', 'Broadcom')).toBe('V3D');
+    expect(weakGpu('Generic Renderer', 'Mali')).toBe('Mali');
+  });
+
+  it.each([
+    ['Generic Renderer', 'Mozilla'],
+    ['Generic Renderer', 'Intel'],
+    ['Generic Renderer', ''],
+    ['AMD Radeon RX 7900 XTX', 'AMD'],
+    ['Apple M2', 'Apple'],
+  ])('%s / %s is not weak', (renderer, vendor) => {
+    expect(weakGpu(renderer, vendor)).toBeNull();
+  });
+});
+
 describe('decidePower', () => {
   const never = () => {
     throw new Error('probed');
@@ -41,6 +70,10 @@ describe('decidePower', () => {
 
   it('auto goes low on a weak GPU', () => {
     expect(decidePower('auto', () => ({ renderer: 'V3D 7.1', deviceMemory: 8 }))).toEqual({ power: 'low', reason: 'V3D' });
+  });
+
+  it('auto goes low for Firefox on a Raspberry Pi (no deviceMemory)', () => {
+    expect(decidePower('auto', () => ({ renderer: 'Generic Renderer', vendor: 'Broadcom' }))).toEqual({ power: 'low', reason: 'Broadcom' });
   });
 
   it('auto goes low with 4 GiB or less', () => {

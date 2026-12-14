@@ -191,6 +191,7 @@ export class ParticleLayer {
       this.p[k * 3 + 2] += this.v[k * 3 + 2] * dt;
       this.rot[k * 2] += this.rot[k * 2 + 1] * dt;
     }
+    if (!this.mesh.visible) return;
     const n = this.count;
     for (let k = 0; k < n; k++) this.order[k] = k;
     if (this.sorted && n > 1) {

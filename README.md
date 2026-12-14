@@ -379,7 +379,9 @@ The panel options have no such limit, so an override can be written as `Tempo - 
 
 | Option | Default | Meaning |
 |---|---|---|
-| Power mode | auto | *Low power* for weak GPUs (see below); *Auto* picks it on V3D/VideoCore, Mali, Adreno, PowerVR and software renderers, or with 4 GB of memory or less |
+| Power mode | auto | *Low power* draws a still city for weak GPUs (see below); *Auto* picks it on V3D/VideoCore/Broadcom, Mali, Adreno, PowerVR and software renderers, or with 4 GB of memory or less |
+| Redraw interval (s) | 2 | Low power only: least time between redraws of the still picture caused by fires, damage or look changes; 0 redraws right away |
+| Overlay fps | 24 | Low power only: frame rate of the walker, car, smoke and fire sprites (10 to 30) |
 | Max walkers | 160 | Pedestrian population |
 | Walker animation rate (Hz) | 30 | |
 | Full detail within / Frozen beyond | 18 / 55 | Walker animation LOD distances (city tiles) |
@@ -399,11 +401,30 @@ The panel options have no such limit, so an override can be written as `Tempo - 
 The panel renders only while it is on screen and the browser tab is visible. On a desktop GPU a
 city of about 200 services, 160 walkers and 24 cars runs at 60 fps at 1600×900.
 
-Low power (a Raspberry Pi driving a playlist, for example) overrides the options above while it is
-active, without changing them: pixel ratio 1, no antialiasing, a low-power GPU request, no shadows,
-fire lights or ambient occlusion, at most 30 walkers, 300 fire particles and 6 cars, burnt-out
-buildings keep the damage shader but skip the cut-out shell, and rendering is capped at 20 fps.
-In *Auto*, the panel editor shows which mode this browser runs in and why.
+Low power (a Raspberry Pi driving a playlist, for example) is a *still city*. A GPU that needs a
+quarter of a second for one frame of the city cannot animate it, so the panel stops trying:
+
+- The 3D scene is drawn once when the city is built and again only when something visible changes:
+  new data, a building's look or damage stage, a resize, the time of day, or a camera move. Camera
+  drags redraw at most twice a second and once more when they stop; damage and look changes at most
+  once per *Redraw interval*.
+- Walkers, cars, smoke and fire move on a 2D canvas above that frame at *Overlay fps*, on the CPU.
+  The simulation is the same as in full mode. Walker and car sprites are rendered from the 3D models at
+  startup (13 characters in 8 directions with walk, idle and sitting poses; every car in 16
+  directions) and scaled by distance; smoke and fire use the particle sprites. Each still frame also
+  draws a half-size depth pass, so sprites hide behind buildings, trees and hills.
+- Each still frame has shadows from a small shadow map that is released right after, and models of
+  one asset kit share a single texture: about 8 textures stay on the GPU instead of about 170.
+- The auto camera cuts between views (incidents first, as usual) instead of flying, and skips
+  street-level shots.
+- Labels, tooltips and the click menu work as in full mode.
+
+Low power also overrides the options above while it is active, without changing them: pixel ratio
+1, no antialiasing or fire lights, a low-power GPU request, at most 30 walkers, 300 fire particles
+and 6 cars, and burnt-out buildings keep the damage shader but skip the cut-out shell. In *Auto*,
+the panel editor shows which mode this browser runs in and why. Firefox hides the GPU name behind
+"Generic Renderer" and has no `navigator.deviceMemory`; there the WebGL vendor decides (Broadcom, or
+another ARM SoC vendor, means low power).
 
 ## Development
 
