@@ -294,6 +294,28 @@ describe('roles with several queries', () => {
     expect(m.dataset.services.map((s) => s.name)).toEqual(['a', 'b', 'c']);
   });
 
+  it('with an inventory, the registry keeps order but not services that left the scope', () => {
+    const row = (service: string, value: number) => ({ labels: { service }, value });
+    const at = (inventory: string[], rate: string[] = []): RoleRows => ({
+      rate: rate.map((n) => row(n, 1)),
+      errors: [],
+      p95: [],
+      edges: [],
+      edgeErrors: [],
+      inventory: inventory.map((n) => row(n, 1)),
+    });
+    const opts = { rules: GENERIC_RULES, tierScale: 'auto' as const };
+    const all = mapToDataset(at(['a', 'monitor', 'z']), opts, emptyRegistry());
+    const narrow = mapToDataset(at(['a', 'z']), opts, all.registry);
+    expect(narrow.dataset.services.map((s) => s.name)).toEqual(['a', 'z']);
+    expect(narrow.registry.services.map((e) => e.n)).toEqual(['a', 'monitor', 'z']);
+    const order = (m: typeof all) => Object.fromEntries(m.dataset.services.map((s) => [s.name, s.createdAt]));
+    expect(order(narrow)).toEqual({ a: order(all).a, z: order(all).z });
+    // Without an inventory the registry still keeps quiet services alive.
+    const bare = mapToDataset(at([], ['a']), opts, all.registry);
+    expect(bare.dataset.services.map((s) => s.name)).toEqual(['a', 'monitor', 'z']);
+  });
+
   it('traced inventory queries are recognised by refId or option', () => {
     expect(isTracedInventory('inventoryTraces', {})).toBe(true);
     expect(isTracedInventory('inventorySpans', {})).toBe(true);

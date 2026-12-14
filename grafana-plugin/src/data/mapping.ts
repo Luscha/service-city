@@ -67,8 +67,10 @@ const add = (m: Map<string, number>, k: string, v: number) => {
 
 /**
  * Prometheus rows (by role) -> the city's Dataset. Services come from span metrics, from the
- * service graph (servers seen only through edges, e.g. databases), from the inventory and from
- * the first-seen registry (known services with no data now become silent instead of vanishing).
+ * service graph (servers seen only through edges, e.g. databases) and from the inventory. The
+ * first-seen registry fixes their order, kind and tier. Without an inventory it also keeps known
+ * services with no data now (silent instead of vanishing); with one, the inventory decides what
+ * exists, so a service that left its scope (e.g. a namespace filter) leaves the city too.
  *
  * Several queries may play one role; their rows merge per service: rates and error rates add up,
  * p95 takes the worst, the inventory is the union.
@@ -188,7 +190,8 @@ export function mapToDataset(rows: RoleRows, opts: MappingOptions, registry: Reg
     regIndex.set(e.n, e);
     order.set(e.n, k);
   });
-  const names = new Set<string>([...rate.keys(), ...graphNodes, ...regIndex.keys(), ...inventory]);
+  const remembered = inventory.size ? [] : [...regIndex.keys()];
+  const names = new Set<string>([...rate.keys(), ...graphNodes, ...remembered, ...inventory]);
   const traced = (n: string) => {
     const reg = regIndex.get(n);
     return rate.has(n) || graphNodes.has(n) || tracedInventory.has(n) || (!!reg && !reg.u);

@@ -3,6 +3,18 @@
 All notable changes to Service City. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [semantic versioning](https://semver.org/).
 
+## 1.1.1 (2026-12-14)
+
+### Fixed
+
+- With an inventory query, the inventory decides which services the city shows. The remembered layout
+  keeps their order, kind and size but no longer brings back services that left the query's scope:
+  narrowing a namespace filter now removes their buildings. Panels without an inventory keep quiet
+  services alive as before.
+- The "needs a query with refId" hint shows only when the panel has no such query. An empty refresh of
+  a configured panel keeps the city on screen; before the first city it reads "No data in this time
+  range."
+
 ## 1.1.0 (2026-12-11)
 
 ### Added

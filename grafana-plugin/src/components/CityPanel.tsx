@@ -163,6 +163,13 @@ export const CityPanel = (props: Props) => {
     [roles, options]
   );
   const noData = !rows.rate.length && !rows.edges.length && !rows.inventory?.length && !rows.tracedInventory?.length;
+  // Whether the panel asks for the data at all, from the request's refIds: an empty answer to a
+  // configured panel is a quiet window or a slow backend, not a setup problem.
+  const configured = useMemo(() => {
+    const asked = (data.request?.targets ?? []).map((t) => ({ refId: t.refId, fields: [], length: 0 }));
+    const r = framesByRole(asked, options);
+    return r.rate.length + r.edges.length + r.inventory.length > 0;
+  }, [data.request, options]);
 
   // Data -> dataset; the core diffs it against the running city. Until the first query returns, the
   // last rows of this panel (if any) draw the city; fresh rows always replace them in place.
@@ -301,7 +308,11 @@ export const CityPanel = (props: Props) => {
   const queryError = data.state === LoadingState.Error ? failure : null;
   const emptyHint =
     noData && data.state === LoadingState.Done
-      ? 'No data. The panel needs a query with refId "rate" (or A), "edges" (or D) or "inventory".'
+      ? !configured
+        ? 'No data. The panel needs a query with refId "rate" (or A), "edges" (or D) or "inventory".'
+        : hasCity
+          ? null
+          : 'No data in this time range.'
       : null;
   const blocking = error ?? queryError ?? emptyHint;
   const message = blocking ?? rules.error ?? null;
