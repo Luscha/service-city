@@ -52,6 +52,8 @@ export class CityView {
   terrain: Terrain | null = null;
   /** City roads plus the roads leaving town, as rendered and driven on. */
   roadTiles: RoadTile[] = [];
+  /** Main-thread time of the last update() after its models had loaded, ms. */
+  buildMs = 0;
 
   /** Variant materials per look, shared by every building in that look; and the way back. */
   private variants: Record<Exclude<Look, 'lit'>, Map<THREE.Material, THREE.Material>> = { dark: new Map(), unmonitored: new Map() };
@@ -172,11 +174,23 @@ export class CityView {
     this.buildings.clear();
   }
 
-  async update(layout: CityLayout, states: Map<string, BuildingState>, animate: boolean): Promise<string[]> {
+  /**
+   * `pause`, when given, is awaited between the terrain, the static dressing and the buildings so
+   * a slow device gets frames in between; only for a city nobody draws until update() resolves.
+   */
+  async update(layout: CityLayout, states: Map<string, BuildingState>, animate: boolean, pause?: () => Promise<void>): Promise<string[]> {
     const terrain = new Terrain(layout);
     const scatter = terrain.scatter();
     const roadTiles = terrain.roadTiles();
     await this.lib.loadAll([...layoutModels(layout), ...scatter.map((s) => s.model), ...Object.values(ROAD_MODEL)]);
+    let t0 = performance.now();
+    this.buildMs = 0;
+    const step = async () => {
+      if (!pause) return;
+      this.buildMs += performance.now() - t0;
+      await pause();
+      t0 = performance.now();
+    };
 
     if (this.terrainLayer) this.disposeTerrain(this.terrainLayer);
     const g = terrain.build();
@@ -185,6 +199,7 @@ export class CityView {
     this.terrain = terrain;
     this.roadTiles = roadTiles;
     this.root.add(g);
+    await step();
 
     if (this.staticLayer) {
       disposeInstanced(this.staticLayer);
@@ -210,6 +225,7 @@ export class CityView {
     layer.add(fillerGroup);
     this.staticLayer = layer;
     this.root.add(layer);
+    await step();
 
     const added: string[] = [];
     for (const [id, view] of this.buildings) {
@@ -244,6 +260,7 @@ export class CityView {
       this.root.add(obj);
       if (!existing) added.push(p.serviceId);
     }
+    this.buildMs += performance.now() - t0;
     return added;
   }
 

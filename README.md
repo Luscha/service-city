@@ -536,8 +536,12 @@ fixed time step and encoded with ffmpeg (palettegen/paletteuse); stills go throu
    ```sh
    cd grafana-plugin && npm ci && npm run typecheck && npm run lint && npm test && npm run build
    ```
-3. Sign (optional, needs a Grafana Cloud access policy token): `GRAFANA_ACCESS_POLICY_TOKEN=… npm run sign`.
-   Without a signature, users need the [unsigned-plugin allow list](#allow-the-unsigned-plugin).
+3. Sign (optional, Node 24.5 or later, a Grafana Cloud access policy token with the `plugins:write`
+   scope, from an organization whose slug is `luscha`): `GRAFANA_ACCESS_POLICY_TOKEN=… npm run sign`,
+   adding `-- --rootUrls https://grafana.example.com` for a private signature. The release workflow
+   signs when the repository secret `GRAFANA_ACCESS_POLICY_TOKEN` is set, privately for the root URLs
+   in the repository variable `GRAFANA_ROOT_URLS`. Without a signature, users need the
+   [unsigned-plugin allow list](#allow-the-unsigned-plugin).
 4. Package: the archive must contain one folder named after the plugin id.
    ```sh
    cp -r dist luscha-servicecity-panel

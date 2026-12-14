@@ -149,6 +149,46 @@ export class FireSystem {
     return (this.atlas?.image as CanvasImageSource | undefined) ?? null;
   }
 
+  /**
+   * One of each mesh fire adds to a building (damage and its shadow material on `building`'s
+   * meshes, scorch decal, rubble, fragments), for compiling their programs before the first fire.
+   * The caller disposes the geometries and keeps the materials alive while their programs matter.
+   */
+  warmSample(building?: THREE.Object3D): { group: THREE.Group; materials: THREE.Material[]; geometries: THREE.BufferGeometry[] } {
+    const group = new THREE.Group();
+    const materials: THREE.Material[] = [];
+    const geometries: THREE.BufferGeometry[] = [];
+    if (!this.fire) return { group, materials, geometries };
+    const add = (mesh: THREE.Mesh) => {
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      materials.push(...(Array.isArray(mesh.material) ? mesh.material : [mesh.material]));
+      group.add(mesh);
+    };
+    building?.traverse((o) => {
+      const src = o as THREE.Mesh;
+      if (!src.isMesh) return;
+      const u = damageUniforms(src.geometry, 1);
+      const mesh = new THREE.Mesh(src.geometry, damageMaterial((Array.isArray(src.material) ? src.material[0] : src.material) as THREE.MeshStandardMaterial, u));
+      const depth = damageDepthMaterial(u);
+      mesh.customDepthMaterial = depth;
+      materials.push(depth);
+      add(mesh);
+    });
+    const decal = this.decalMat.clone();
+    decal.map = this.decalMat.map;
+    const plane = new THREE.PlaneGeometry(1, 1);
+    const decalMesh = new THREE.Mesh(plane, decal);
+    add(decalMesh);
+    decalMesh.castShadow = decalMesh.receiveShadow = false;
+    const chunk = new THREE.DodecahedronGeometry(0.06, 0);
+    add(new THREE.InstancedMesh(chunk, new THREE.MeshStandardMaterial({ color: '#3a332e', roughness: 1, flatShading: true }), 1));
+    const box = new THREE.BoxGeometry(0.1, 0.1, 0.1);
+    add(new THREE.Mesh(box, new THREE.MeshStandardMaterial({ color: '#2a2420', roughness: 1 })));
+    geometries.push(plane, chunk, box);
+    return { group, materials, geometries };
+  }
+
   /** Hide the particle billboards (another renderer draws the particles); they still simulate. */
   setParticleMeshes(visible: boolean): void {
     if (!this.fire) return;

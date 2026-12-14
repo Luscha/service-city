@@ -40,10 +40,17 @@ jobs:
           test "v$version" = "$GITHUB_REF_NAME" || { echo "tag $GITHUB_REF_NAME does not match v$version"; exit 1; }
           echo "VERSION=$version" >> "$GITHUB_ENV"
           echo "PLUGIN_ID=$(node -p "require('./dist/plugin.json').id")" >> "$GITHUB_ENV"
+      - uses: actions/setup-node@v4
+        if: env.GRAFANA_ACCESS_POLICY_TOKEN != ''
+        with:
+          node-version: 24
+      # With the repository variable GRAFANA_ROOT_URLS (comma separated) the signature is private to those Grafana servers.
       - name: Sign
         if: env.GRAFANA_ACCESS_POLICY_TOKEN != ''
         working-directory: grafana-plugin
-        run: npm run sign
+        env:
+          ROOT_URLS: ${{ vars.GRAFANA_ROOT_URLS }}
+        run: npm run sign -- ${ROOT_URLS:+--rootUrls "$ROOT_URLS"}
       - name: Package
         working-directory: grafana-plugin
         run: |

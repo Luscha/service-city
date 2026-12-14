@@ -21,6 +21,7 @@ import { AutoCamera, type AutoCameraSettings } from './autoCamera';
 import { Labels, type LabelSettings } from './labels';
 import { StillOverlay, type DepthSnapshot } from './overlay';
 import { bakeSprites } from './sprites';
+import { compileOverride, compileShadowDepth, compileVisible, gpuSettled, nextFrame, programsSettled, uploadTextures } from './warmup';
 
 export interface CityAppOptions {
   /** URL prefix the asset packs are served under. */
@@ -119,9 +120,47 @@ export class CityApp {
     labelClock: number;
     hour: number;
     last: number;
+    /** 0: nothing drawn yet; 1: frames without shadows or depth pass while their programs compile; 2: full frames. */
+    stage: 0 | 1 | 2;
+    warming: boolean;
+    baking: boolean;
+    /** Camera of the full frame whose depth pass is being read back; the frame is drawn when it is in. */
+    pending: THREE.PerspectiveCamera | null;
+    /** The shadow map was rendered for the pending frame in a step of its own. */
+    shadowFresh: boolean;
+    arrived: { cam: THREE.PerspectiveCamera; depth: DepthSnapshot; drawn: boolean } | null;
   } | null = null;
-  /** Still-mode counters, for measurements. */
-  readonly stillStats = { renders: 0, renderMs: 0, depthMs: 0, bakeMs: 0, bakes: 0 };
+  /**
+   * Still-mode counters, for measurements (read them from the panel element's serviceCity). Phases
+   * are ms of the first mount: assets (init), layout, models (loading the layout's models), build
+   * (terrain and city), compilePlain and compileFull (waiting for the programs of the first frame
+   * and of shadows and the depth pass), firstFrame (drawing it), bake* (sprites: program wait,
+   * main-thread rendering, readback wait, main-thread keying and downsampling, longest stretch).
+   * `at`: ms after the app was created when the city, the full frame and the sprites appeared.
+   * gapMs/gapAt/gaps: longest gap between animation frames since then, when it ended, gaps over 300 ms.
+   */
+  readonly stillStats = {
+    renders: 0,
+    renderMs: 0,
+    depthMs: 0,
+    bakeMs: 0,
+    bakes: 0,
+    programs: 0,
+    phases: { assets: 0, layout: 0, models: 0, build: 0, compilePlain: 0, firstFrame: 0, compileFull: 0, bakeCompile: 0, bakeRender: 0, bakeRead: 0, bakeCpu: 0, bakeLongest: 0 },
+    at: { city: 0, full: 0, sprites: 0 },
+    gapMs: 0,
+    gapAt: 0,
+    gaps: 0,
+  };
+  private readonly born = performance.now();
+  private gapRaf = 0;
+  private gapPrev = 0;
+  /** Depth pass material of still frames, kept so its programs are compiled once. */
+  private depthMaterial: THREE.MeshDepthMaterial | null = null;
+  /** Stand-in materials whose programs the warm-up compiled ahead of first use. */
+  private warmKeep: THREE.Material[] = [];
+  /** Target and camera of the shadow-only render: the camera sees nothing, so only the shadow pass draws. */
+  private shadowOnly: { target: THREE.WebGLRenderTarget; cam: THREE.PerspectiveCamera } | null = null;
   /** Shadows in still frames; takes effect on the next setShadowQuality(). */
   stillShadows = true;
   /** Still mode: minimum seconds between redraws caused by damage and look changes (0: right away). */
@@ -195,8 +234,16 @@ export class CityApp {
         labelClock: 0,
         hour: NaN,
         last: -Infinity,
+        stage: 0,
+        warming: false,
+        baking: false,
+        pending: null,
+        shadowFresh: false,
+        arrived: null,
       };
       this.cars.group.visible = false;
+      this.depthMaterial = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking });
+      this.watchGaps();
     }
 
     this.resizeObs = new ResizeObserver(() => this.resize());
@@ -212,6 +259,7 @@ export class CityApp {
   }
 
   async init(): Promise<void> {
+    const t0 = performance.now();
     await this.fire.init();
     const kit = await loadCharacters(this.lib);
     this.kit = kit;
@@ -222,6 +270,7 @@ export class CityApp {
       this.fire.setParticleMeshes(false);
       await this.lib.loadAll([...DRIVEN_CARS, FIRETRUCK]);
     }
+    this.stillStats.phases.assets = Math.round(performance.now() - t0);
   }
 
   /**
@@ -231,11 +280,19 @@ export class CityApp {
   setDataset(ds: Dataset, grow: boolean): Promise<string[]> {
     const run = async () => {
       if (this.disposed) return [];
+      const t0 = performance.now();
       const layout = createLayout(ds.services, { previous: grow && this.layout ? this.layout : undefined, styles: ds.styles });
+      const t1 = performance.now();
       this.states = new Map(ds.services.map((s: Service) => [serviceId(s), healthOf(s)]));
       this.services = new Map(ds.services.map((s) => [serviceId(s), s]));
-      const added = await this.city.update(layout, this.states, grow && !!this.layout && !this.still);
+      const added = await this.city.update(layout, this.states, grow && !!this.layout && !this.still, this.still && !this.layout ? nextFrame : undefined);
       if (this.disposed) return [];
+      const ph = this.stillStats.phases;
+      if (!this.layout) {
+        ph.layout = Math.round(t1 - t0);
+        ph.build = Math.round(this.city.buildMs);
+        ph.models = Math.round(performance.now() - t1 - this.city.buildMs);
+      }
       this.layout = layout;
       this.dataset = ds;
       this.env.setBounds(layout.bounds);
@@ -402,6 +459,7 @@ export class CityApp {
 
   private syncLoop = (): void => {
     const want = this.running && !this.disposed && this.onScreen && document.visibilityState !== 'hidden';
+    this.gapPrev = 0;
     if (want && !this.raf) {
       this.clock.update();
       this.lastFrame = performance.now();
@@ -483,7 +541,8 @@ export class CityApp {
     this.camera.updateMatrixWorld();
     const moved = !this.camera.matrixWorld.equals(s.cam.matrixWorld) || !this.camera.projectionMatrix.equals(s.cam.projectionMatrix);
     const due = s.dirty || (moved && (this.auto.active || now - s.last >= STILL_CAMERA_MS)) || (s.changed && now - s.last >= this.redrawInterval * 1000);
-    if (due && this.layout) this.renderStill();
+    if (s.arrived) this.presentStill();
+    else if (due && this.layout) this.renderStill();
     else if ((s.labelClock -= dt) <= 0) this.stillLabels();
     s.overlay.draw(s.cam, this.walkers, this.cars, this.fire);
   }
@@ -495,79 +554,284 @@ export class CityApp {
   }
 
   /**
-   * One still frame: sprites (re)baked when the light has changed, the scene with a one-off shadow
-   * map, then a half-size depth pass read back for sprite occlusion. Nothing of either pass stays
-   * on the GPU.
+   * Asks for a still frame. The first frames have neither shadows nor a depth pass, so the city
+   * shows as soon as their few programs are compiled; shadows, the depth pass and the sprites follow
+   * once theirs are ready (warmFull, bakeSprites). A full frame renders its shadow map and its
+   * half-size depth pass first and is drawn when the depth is read back (fullFrame), so the main
+   * thread never waits for the GPU;
+   * with `now` (a resized, blank canvas) the frame is drawn at once and the sprites wait for the
+   * depth. Shadow map and depth target are released after each frame.
    */
-  private renderStill(): void {
+  private renderStill(now = false): void {
     const s = this.stillView!;
-    const r = this.renderer;
-    const t0 = performance.now();
+    if (!this.layout) return;
+    if (s.stage === 0) {
+      if (!s.warming) void this.warmPlain(s);
+      return;
+    }
     s.hour = this.timeOfDay === 'clock' ? localHour() : this.timeOfDay;
-    const sp = s.overlay.sprites;
-    if (this.kit && (!sp || Math.abs(sp.hour - s.hour) >= 1)) {
-      s.overlay.sprites = bakeSprites(r, this.env, s.hour, this.kit, this.lib, [...DRIVEN_CARS, FIRETRUCK]);
-      this.stillStats.bakeMs = s.overlay.sprites.ms;
-      this.stillStats.bakes++;
-      // The 3D walkers are never drawn in still mode: their buffers go until the next bake.
-      for (const p of this.kit.protos) {
-        p.scene.traverse((o) => {
-          const m = o as THREE.Mesh;
-          if (!m.isMesh) return;
-          m.geometry.dispose();
-          for (const mat of Array.isArray(m.material) ? m.material : [m.material]) (mat as THREE.MeshStandardMaterial).map?.dispose();
-        });
-      }
-      this.sizeRenderer();
-    }
-    r.shadowMap.needsUpdate = this.env.sun.castShadow;
-    r.render(this.scene, this.camera);
-    const t1 = performance.now();
-    s.overlay.depth = s.overlay.occlusion ? this.depthSnapshot() : null;
-    if (this.env.sun.shadow.map) {
-      this.env.sun.shadow.map.dispose();
-      this.env.sun.shadow.map = null;
-    }
-    this.camera.updateMatrixWorld();
-    s.cam.copy(this.camera);
-    s.cam.matrixWorldInverse.copy(this.camera.matrixWorldInverse);
-    s.cam.projectionMatrixInverse.copy(this.camera.projectionMatrixInverse);
+    this.ensureSprites(s);
+    if (s.pending && !now) return;
+    s.arrived = null;
     s.dirty = false;
     s.changed = false;
-    s.last = performance.now();
-    this.stillLabels();
-    this.stillStats.renders++;
-    this.stillStats.renderMs = t1 - t0;
-    this.stillStats.depthMs = s.last - t1;
+    this.camera.updateMatrixWorld();
+    const cam = this.camera.clone();
+    if (s.stage === 1 || !s.overlay.occlusion) {
+      s.pending = null;
+      this.drawStill(cam, s.stage === 1);
+      return;
+    }
+    if (now) {
+      this.drawStill(cam, false);
+      s.overlay.depth = null;
+    }
+    void this.fullFrame(s, cam, now);
   }
 
-  /** Half-size depth of the scene without the sky (walkers, cars and particles are hidden in still mode). */
-  private depthSnapshot(): DepthSnapshot {
+  /**
+   * The GPU work of a full frame in steps that each get their own frames: the shadow map, then the
+   * depth pass and its readback, then (presentStill) the frame itself. A browser that waits for the
+   * GPU before its next frame then waits for one step at a time, not for all of them at once.
+   */
+  private async fullFrame(s: NonNullable<CityApp['stillView']>, cam: THREE.PerspectiveCamera, drawn: boolean): Promise<void> {
+    s.pending = cam;
+    const live = () => s.pending === cam && this.stillView === s;
+    const r = this.renderer;
+    if (!drawn && this.env.sun.castShadow) {
+      this.shadowPass(s);
+      await gpuSettled(r, live);
+      if (!live()) return;
+    }
+    const t0 = performance.now();
+    const depth = await this.depthPass(cam).catch(() => null);
+    if (!live()) return;
+    if (!depth) {
+      // No readback: frames go on without occlusion rather than waiting for depth forever.
+      s.pending = null;
+      s.overlay.occlusion = false;
+      s.dirty = true;
+      return;
+    }
+    this.stillStats.depthMs = Math.round(performance.now() - t0);
+    s.arrived = { cam, depth, drawn };
+  }
+
+  /** Renders only the sun's shadow map, kept for the next drawStill. */
+  private shadowPass(s: NonNullable<CityApp['stillView']>): void {
+    const r = this.renderer;
+    if (!this.shadowOnly) {
+      const cam = new THREE.PerspectiveCamera(1, 1, 0.1, 0.2);
+      cam.position.set(0, -1e5, 0);
+      cam.lookAt(0, -2e5, 0);
+      cam.updateMatrixWorld();
+      this.shadowOnly = { target: new THREE.WebGLRenderTarget(1, 1), cam };
+    }
+    const { target, cam } = this.shadowOnly;
+    const prevSky = this.env.sky.visible;
+    try {
+      // The shadow pass picks its programs with the lights of the previous render; set them up as a full frame has them.
+      r.compile(new THREE.Object3D(), cam, this.scene);
+      this.env.sky.visible = false;
+      r.setRenderTarget(target);
+      r.shadowMap.needsUpdate = true;
+      r.render(this.scene, cam);
+    } finally {
+      this.env.sky.visible = prevSky;
+      r.setRenderTarget(null);
+    }
+    s.shadowFresh = true;
+  }
+
+  /** Draws the frame whose depth came back, and hands the depth to the overlay. */
+  private presentStill(): void {
+    const s = this.stillView!;
+    const a = s.arrived!;
+    s.arrived = null;
+    s.pending = null;
+    if (!a.drawn) this.drawStill(a.cam, false);
+    if (s.cam === a.cam) s.overlay.depth = a.depth;
+  }
+
+  private drawStill(cam: THREE.PerspectiveCamera, plain: boolean): void {
+    const s = this.stillView!;
+    const r = this.renderer;
+    const sun = this.env.sun;
+    const t0 = performance.now();
+    const cast = sun.castShadow;
+    if (plain) sun.castShadow = false;
+    try {
+      r.shadowMap.needsUpdate = sun.castShadow && !s.shadowFresh;
+      r.render(this.scene, cam);
+    } finally {
+      sun.castShadow = cast;
+    }
+    if (sun.shadow.map) {
+      sun.shadow.map.dispose();
+      sun.shadow.map = null;
+    }
+    s.shadowFresh = false;
+    s.cam = cam;
+    s.last = performance.now();
+    this.stillLabels();
+    const st = this.stillStats;
+    st.renders++;
+    st.renderMs = Math.round(s.last - t0);
+    st.programs = r.info.programs?.length ?? 0;
+    if (!st.at.city) {
+      st.at.city = Math.round(s.last - this.born);
+      st.phases.firstFrame = st.renderMs;
+    }
+    if (!plain && !st.at.full) st.at.full = Math.round(s.last - this.born);
+    if (s.stage === 1 && !s.warming) void this.warmFull(s);
+  }
+
+  /** Half-size depth of the scene without the sky (walkers, cars and particles are hidden in still mode), read back asynchronously. */
+  private async depthPass(cam: THREE.PerspectiveCamera): Promise<DepthSnapshot> {
     const r = this.renderer;
     const size = r.getDrawingBufferSize(new THREE.Vector2());
     const w = Math.max(1, Math.floor(size.x / 2)), h = Math.max(1, Math.floor(size.y / 2));
     const rt = new THREE.WebGLRenderTarget(w, h, { depthBuffer: true, generateMipmaps: false });
-    const mat = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking });
     const prevColor = r.getClearColor(new THREE.Color()), prevAlpha = r.getClearAlpha();
     const prevSky = this.env.sky.visible;
     try {
-      this.scene.overrideMaterial = mat;
-      this.env.sky.visible = false;
-      r.setRenderTarget(rt);
-      r.setClearColor(0xffffff, 1);
-      r.clear();
-      r.render(this.scene, this.camera);
+      try {
+        this.scene.overrideMaterial = this.depthMaterial;
+        this.env.sky.visible = false;
+        r.setRenderTarget(rt);
+        r.setClearColor(0xffffff, 1);
+        r.clear();
+        r.render(this.scene, cam);
+      } finally {
+        this.scene.overrideMaterial = null;
+        this.env.sky.visible = prevSky;
+        r.setRenderTarget(null);
+        r.setClearColor(prevColor, prevAlpha);
+      }
       const data = new Uint8Array(w * h * 4);
-      r.readRenderTargetPixels(rt, 0, 0, w, h, data);
-      return { data, w, h, near: this.camera.near, far: this.camera.far };
+      await r.readRenderTargetPixelsAsync(rt, 0, 0, w, h, data);
+      return { data, w, h, near: cam.near, far: cam.far };
     } finally {
-      this.scene.overrideMaterial = null;
-      this.env.sky.visible = prevSky;
-      r.setRenderTarget(null);
-      r.setClearColor(prevColor, prevAlpha);
       rt.dispose();
-      mat.dispose();
     }
+  }
+
+  /** Compiles the programs of the first, plain frames without blocking, then lets them draw. */
+  private async warmPlain(s: NonNullable<CityApp['stillView']>): Promise<void> {
+    s.warming = true;
+    const t0 = performance.now();
+    const sun = this.env.sun;
+    const cast = sun.castShadow;
+    sun.castShadow = false;
+    try {
+      this.camera.updateMatrixWorld();
+      compileVisible(this.renderer, this.scene, this.camera);
+      uploadTextures(this.renderer, this.scene);
+    } finally {
+      sun.castShadow = cast;
+    }
+    await programsSettled(this.renderer, () => this.stillView === s);
+    if (this.stillView !== s) return;
+    this.stillStats.phases.compilePlain = Math.round(performance.now() - t0);
+    s.warming = false;
+    s.stage = 1;
+    s.dirty = true;
+  }
+
+  /**
+   * Compiles everything full frames need but plain ones do not: the scene with shadows, the shadow
+   * pass, the depth pass, and what fire adds to a building. Full frames start when it is ready.
+   */
+  private async warmFull(s: NonNullable<CityApp['stillView']>): Promise<void> {
+    s.warming = true;
+    // Let the first frame reach the screen before the GPU process gets busy compiling.
+    await nextFrame();
+    await nextFrame();
+    if (this.stillView !== s) return;
+    const t0 = performance.now();
+    const r = this.renderer;
+    const tiny = new THREE.WebGLRenderTarget(1, 1);
+    const sample = this.fire.warmSample(this.city.buildings.values().next().value?.object);
+    const sky = this.env.sky.visible;
+    try {
+      this.scene.add(sample.group);
+      this.camera.updateMatrixWorld();
+      compileVisible(r, this.scene, this.camera);
+      if (this.env.sun.castShadow) compileShadowDepth(r, this.scene, this.camera, tiny, this.warmKeep);
+      this.env.sky.visible = false;
+      if (s.overlay.occlusion) compileOverride(r, this.scene, this.camera, this.depthMaterial!, tiny);
+    } finally {
+      this.env.sky.visible = sky;
+      sample.group.removeFromParent();
+      for (const g of sample.geometries) g.dispose();
+      this.warmKeep.push(...sample.materials);
+      tiny.dispose();
+    }
+    await programsSettled(r, () => this.stillView === s);
+    if (this.stillView !== s) return;
+    this.stillStats.phases.compileFull = Math.round(performance.now() - t0);
+    s.warming = false;
+    s.stage = 2;
+    s.dirty = true;
+  }
+
+  /** Starts a sprite bake when there are no sprites yet or the light has changed by an hour; the old ones show meanwhile. */
+  private ensureSprites(s: NonNullable<CityApp['stillView']>): void {
+    const kit = this.kit;
+    const sp = s.overlay.sprites;
+    if (!kit || s.baking || (sp && Math.abs(sp.hour - s.hour) < 1)) return;
+    s.baking = true;
+    bakeSprites(this.renderer, this.env, s.hour, kit, this.lib, [...DRIVEN_CARS, FIRETRUCK], () => this.stillView === s).then(
+      (baked) => {
+        if (!baked || this.stillView !== s) return;
+        s.baking = false;
+        s.overlay.sprites = baked;
+        const st = this.stillStats;
+        st.bakeMs = Math.round(baked.ms);
+        if (!st.bakes) {
+          Object.assign(st.phases, {
+            bakeCompile: Math.round(baked.stats.compile),
+            bakeRender: Math.round(baked.stats.render),
+            bakeRead: Math.round(baked.stats.read),
+            bakeCpu: Math.round(baked.stats.cpu),
+            bakeLongest: Math.round(baked.stats.longest),
+          });
+          st.at.sprites = Math.round(performance.now() - this.born);
+        }
+        st.bakes++;
+        // The 3D walkers are never drawn in still mode: their buffers go until the next bake.
+        for (const p of kit.protos) {
+          p.scene.traverse((o) => {
+            const m = o as THREE.Mesh;
+            if (!m.isMesh) return;
+            m.geometry.dispose();
+            for (const mat of Array.isArray(m.material) ? m.material : [m.material]) (mat as THREE.MeshStandardMaterial).map?.dispose();
+          });
+        }
+      },
+      (e) => {
+        // Leaves `baking` set: a bake that failed once is not retried every frame.
+        console.error('Service City: sprite bake failed', e);
+      },
+    );
+  }
+
+  /** Longest gap between animation frames, for stillStats; pauses while the page is hidden. */
+  private watchGaps(): void {
+    const st = this.stillStats;
+    const f = (now: number) => {
+      this.gapRaf = requestAnimationFrame(f);
+      if (this.gapPrev && document.visibilityState === 'visible') {
+        const g = now - this.gapPrev;
+        if (g > st.gapMs) {
+          st.gapMs = Math.round(g);
+          st.gapAt = Math.round(now - this.born);
+        }
+        if (g > 300) st.gaps++;
+      }
+      this.gapPrev = now;
+    };
+    this.gapRaf = requestAnimationFrame(f);
   }
 
   private incidentClock = 0;
@@ -632,7 +896,7 @@ export class CityApp {
     this.composer?.setSize(w, h);
     if (!this.userMoved && this.layout && !this.auto?.active) this.frame();
     // A resized canvas is blank: redraw now rather than show an empty frame until the next tick.
-    if (this.stillView && this.layout && !this.disposed) this.renderStill();
+    if (this.stillView && this.layout && !this.disposed) this.renderStill(true);
   }
 
   private sizeRenderer(): { w: number; h: number } {
@@ -672,8 +936,14 @@ export class CityApp {
     document.removeEventListener('visibilitychange', this.syncLoop);
     this.auto.detach();
     this.labels.dispose();
+    cancelAnimationFrame(this.gapRaf);
     this.stillView?.overlay.dispose();
     this.stillView = null;
+    this.depthMaterial?.dispose();
+    this.shadowOnly?.target.dispose();
+    this.shadowOnly = null;
+    for (const m of this.warmKeep) m.dispose();
+    this.warmKeep = [];
     this.kit = null;
     this.controls.dispose();
     this.city.dispose();

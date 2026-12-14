@@ -152,7 +152,8 @@ export class StillOverlay {
     Pl.begin();
     const sp = this.sprites;
     const W = M.w, H = M.h;
-    if (!sp || W < 2 || H < 2) {
+    // Without the frame's depth nothing could hide behind buildings: wait for it.
+    if (!sp || W < 2 || H < 2 || (this.occlusion && !this.depth)) {
       M.end();
       Pl.end();
       return;

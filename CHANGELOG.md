@@ -3,6 +3,21 @@
 All notable changes to Service City. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [semantic versioning](https://semver.org/).
 
+## 1.3.1 (2026-12-14)
+
+### Fixed
+
+- *Low power* froze the page for seconds after each mount on a Raspberry Pi (30 s for the sprite
+  bake, then several stalls of 1 to 13 s while shaders compiled). The city now shows first without
+  shadows or sprite occlusion, as soon as its few shaders are compiled; shadows, occlusion and the
+  sprites follow once theirs are ready. Shaders compile in the background before first use, the
+  sprites are baked on a few offscreen pages read back without waiting for the GPU, in slices of a
+  few milliseconds, and a redraw renders its shadow map, depth pass and frame in separate steps
+  instead of blocking on the depth readback. The look and full power are unchanged.
+- The panel element's `serviceCity.stillStats` now breaks the first mount down by phase (assets,
+  layout, build, shader compiles, first frame, bake render/readback/CPU), says when the city, the
+  full frame and the sprites appeared, and records the longest frame gap since mount.
+
 ## 1.3.0 (2026-12-14)
 
 ### Changed
