@@ -379,6 +379,7 @@ The panel options have no such limit, so an override can be written as `Tempo - 
 
 | Option | Default | Meaning |
 |---|---|---|
+| Power mode | auto | *Low power* for weak GPUs (see below); *Auto* picks it on V3D/VideoCore, Mali, Adreno, PowerVR and software renderers, or with 4 GB of memory or less |
 | Max walkers | 160 | Pedestrian population |
 | Walker animation rate (Hz) | 30 | |
 | Full detail within / Frozen beyond | 18 / 55 | Walker animation LOD distances (city tiles) |
@@ -397,6 +398,12 @@ The panel options have no such limit, so an override can be written as `Tempo - 
 
 The panel renders only while it is on screen and the browser tab is visible. On a desktop GPU a
 city of about 200 services, 160 walkers and 24 cars runs at 60 fps at 1600×900.
+
+Low power (a Raspberry Pi driving a playlist, for example) overrides the options above while it is
+active, without changing them: pixel ratio 1, no antialiasing, a low-power GPU request, no shadows,
+fire lights or ambient occlusion, at most 30 walkers, 300 fire particles and 6 cars, burnt-out
+buildings keep the damage shader but skip the cut-out shell, and rendering is capped at 20 fps.
+In *Auto*, the panel editor shows which mode this browser runs in and why.
 
 ## Development
 

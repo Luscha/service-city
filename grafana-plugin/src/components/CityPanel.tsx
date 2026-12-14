@@ -5,6 +5,7 @@ import { config, getTemplateSrv, locationService } from '@grafana/runtime';
 import { ContextMenu, LoadingPlaceholder, MenuGroup, MenuItem, Spinner, useStyles2, useTheme2 } from '@grafana/ui';
 import { CityApp } from '@city/app/cityApp';
 import { CONDITION_LABEL, fmtErr, fmtMs, fmtRate } from '@city/app/format';
+import { decidePower, probePower, type PowerDecision } from '@city/app/power';
 import type { Condition } from '@city/model/incidents';
 import type { Service } from '@city/model/types';
 import { PLUGIN_ID } from '../constants';
@@ -12,6 +13,7 @@ import { cacheKey, loadCache, saveCache } from '../data/cache';
 import { frameRows } from '../data/frames';
 import { resolveDatasource, runtimeDeps } from '../data/datasources';
 import { exploreUrl, promQuery, traceQL } from '../data/links';
+import { effectiveOptions } from '../data/power';
 import { mapToDataset, type Mapped, type RoleRows, type ServiceMeta } from '../data/mapping';
 import { loadRegistry, parseRegistry, registryKey, saveRegistry } from '../data/registry';
 import { framesByRole, isTracedInventory } from '../data/roles';
@@ -50,8 +52,16 @@ interface Pointer extends Info {
 
 type Props = PanelProps<CityOptions> & { onInstanceStateChange?: (state: CityInstanceState) => void };
 
+/** Antialiasing is fixed when the WebGL context is created, so a change of power mode remounts the city. */
 export const CityPanel = (props: Props) => {
-  const { data, options, width, height, id: panelId, timeRange, replaceVariables, onInstanceStateChange } = props;
+  const mode = props.options.powerMode ?? 'auto';
+  const power = useMemo(() => decidePower(mode, probePower), [mode]);
+  return <City key={power.power} {...props} power={power} />;
+};
+
+const City = (props: Props & { power: PowerDecision }) => {
+  const { data, width, height, id: panelId, timeRange, replaceVariables, onInstanceStateChange, power } = props;
+  const options = useMemo(() => effectiveOptions(props.options, power.power), [props.options, power.power]);
   const theme = useTheme2();
   const styles = useStyles2(getStyles);
   const box = useRef<HTMLDivElement>(null);
@@ -73,6 +83,7 @@ export const CityPanel = (props: Props) => {
     const app = new CityApp(box.current!, {
       assetBase: assetBase(),
       pixelRatioCap: options.pixelRatio,
+      lowPower: power.power === 'low',
       walkers: {
         maxWalkers: options.maxWalkers,
         animHz: options.animHz,
@@ -88,6 +99,7 @@ export const CityPanel = (props: Props) => {
     // Handle for browser automation (screenshots, perf checks); not part of any API.
     (box.current as HTMLDivElement & { serviceCity?: CityApp }).serviceCity = app;
     box.current!.dataset.serviceCity = '';
+    box.current!.dataset.power = power.power;
     let cancelled = false;
     app
       .init()
@@ -225,6 +237,7 @@ export const CityPanel = (props: Props) => {
       registry: JSON.stringify(frozen ?? mapped.registry),
       services: ds.services.length,
       districts: [...new Set(ds.services.map((s) => s.namespace))].sort(),
+      power: { mode: power.power, reason: power.reason },
     };
     const json = JSON.stringify(state);
     if (json !== lastState.current) {
@@ -244,6 +257,7 @@ export const CityPanel = (props: Props) => {
     options.latencyUnit,
     panelId,
     onInstanceStateChange,
+    power,
   ]);
 
   // Resolved on every render: variables change without the options changing.

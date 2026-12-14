@@ -16,9 +16,11 @@ export interface FireSettings {
   /** Full emission within this camera distance, tapering to a quarter at lodFar. */
   lodNear: number;
   lodFar: number;
+  /** Burnt-out buildings get a CSG shell with bitten-out roof chunks; off keeps only the damage shader. */
+  shells: boolean;
 }
 
-export const DEFAULT_FIRE_SETTINGS: FireSettings = { budget: 4000, maxLights: 4, lodNear: 14, lodFar: 70 };
+export const DEFAULT_FIRE_SETTINGS: FireSettings = { budget: 4000, maxLights: 4, lodNear: 14, lodFar: 70, shells: true };
 
 /** Colour ramps, indexed by particle `ramp`. */
 const RAMP = { flame: 0, puff: 1, glow: 2, ember: 3, smokeDark: 4, smokeLight: 5, spark: 6 } as const;
@@ -79,7 +81,8 @@ export class FireSystem {
     this.group.add(this.smoke.mesh, this.fire.mesh);
     this.decalMat = new THREE.MeshBasicMaterial({ map: scorchTexture(), color: '#ffffff', transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 });
     // Always keep the full pool in the scene (intensity 0 when idle) so toggling never recompiles shaders.
-    for (let k = 0; k < 6; k++) {
+    // Idle lights still cost every lit fragment, so without lights there is no pool at all.
+    for (let k = 0; k < (this.settings.maxLights > 0 ? 6 : 0); k++) {
       const l = new THREE.PointLight('#ff8a3c', 0, 5.5, 1.6);
       l.castShadow = false;
       this.lights.push(l);
@@ -220,7 +223,7 @@ export class FireSystem {
     d.rubble.visible = burnt || (d.wasBurnt && d.level > 0.3);
     // Rebuilding: the shell comes off, scaffolding goes up until the damage has faded.
     d.scaffold.visible = d.wasBurnt && !burnt;
-    if (burnt && d.shell === 'none') this.applyShell(id, v, d);
+    if (burnt && d.shell === 'none' && this.settings.shells) this.applyShell(id, v, d);
     if (!burnt && d.shell === 'applied') {
       for (const [mesh, geo] of d.geometries) {
         mesh.geometry = geo;

@@ -3,6 +3,16 @@
 All notable changes to Service City. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [semantic versioning](https://semver.org/).
 
+## 1.2.0 (2026-12-14)
+
+### Added
+
+- *Power mode* option (Performance): *Low power* runs the panel on weak GPUs such as a Raspberry Pi,
+  with pixel ratio 1, no antialiasing, shadows or fire lights, at most 30 walkers, 300 particles and
+  6 cars, no cut-out shells on burnt buildings and 20 fps. It overrides the performance options
+  without changing them. *Auto* (default) picks it from the WebGL renderer (V3D, VideoCore, Mali,
+  Adreno, PowerVR, llvmpipe, SwiftShader, softpipe) or with 4 GB of device memory or less.
+
 ## 1.1.1 (2026-12-14)
 
 ### Fixed

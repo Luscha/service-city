@@ -1,6 +1,7 @@
 import { PanelPlugin } from '@grafana/data';
 import { CityPanel } from './components/CityPanel';
 import { DatasourceEditor } from './components/DatasourceEditor';
+import { PowerEditor } from './components/PowerEditor';
 import { RegistryEditor } from './components/RegistryEditor';
 import { CityOptions, DEFAULT_OPTIONS as D } from './types';
 
@@ -256,6 +257,16 @@ export const plugin = new PanelPlugin<CityOptions>(CityPanel).setNoPadding().set
       showIf: (o) => o.timeMode === 'fixed',
     })
 
+    .addCustomEditor({
+      id: 'powerMode',
+      path: 'powerMode',
+      name: 'Power mode',
+      description:
+        'Low power is for weak GPUs such as a Raspberry Pi: pixel ratio 1, no antialiasing, shadows or fire lights, at most 30 walkers, 300 particles and 6 cars, no shell cut-outs on burnt buildings, 20 fps. It overrides the options below without changing them. Auto picks it on mobile and software GPUs (V3D, Mali, Adreno, llvmpipe, ...) or with 4 GB of memory or less.',
+      defaultValue: D.powerMode,
+      category: PERF,
+      editor: PowerEditor,
+    })
     .addSliderInput({
       path: 'maxWalkers',
       name: 'Max walkers',

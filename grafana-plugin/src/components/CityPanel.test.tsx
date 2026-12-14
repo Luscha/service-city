@@ -224,3 +224,48 @@ describe('CityPanel data source resolution', () => {
     expect(lastUid()).toBe('');
   });
 });
+
+describe('CityPanel power mode', () => {
+  const CityAppMock = jest.requireMock('@city/app/cityApp').CityApp as jest.Mock;
+  const ctorOpts = () => CityAppMock.mock.calls.at(-1)?.[1];
+
+  it('low power caps the performance options and remounts the city when the mode changes', async () => {
+    CityAppMock.mockClear();
+    mockApp.dispose.mockClear();
+    mockApp.cars.setCount.mockClear();
+    const states: unknown[] = [];
+    const props = {
+      data: dataOf(LoadingState.Done),
+      options: { ...DEFAULT_OPTIONS, powerMode: 'low' as const },
+      width: 600,
+      height: 400,
+      id: 1,
+      timeRange: getDefaultTimeRange(),
+      replaceVariables: (v: string) => v,
+      onInstanceStateChange: (s: unknown) => states.push(s),
+    } as unknown as React.ComponentProps<typeof CityPanel>;
+    let r!: ReturnType<typeof render>;
+    await act(async () => {
+      r = render(<CityPanel {...props} />);
+    });
+    expect(ctorOpts()).toMatchObject({
+      lowPower: true,
+      pixelRatioCap: 1,
+      walkers: { maxWalkers: 30, shadows: false },
+      fire: { budget: 300 },
+    });
+    expect(mockApp.cars.setCount).toHaveBeenLastCalledWith(6);
+    expect(mockApp.setShadowQuality).toHaveBeenLastCalledWith('off');
+    await waitFor(() => expect(states.at(-1)).toMatchObject({ power: { mode: 'low', reason: 'option' } }));
+
+    await act(async () => r.rerender(<CityPanel {...props} options={{ ...props.options, powerMode: 'full' }} />));
+    expect(mockApp.dispose).toHaveBeenCalledTimes(1);
+    expect(CityAppMock).toHaveBeenCalledTimes(2);
+    expect(ctorOpts()).toMatchObject({
+      lowPower: false,
+      pixelRatioCap: DEFAULT_OPTIONS.pixelRatio,
+      walkers: { maxWalkers: DEFAULT_OPTIONS.maxWalkers },
+    });
+    expect(mockApp.cars.setCount).toHaveBeenLastCalledWith(DEFAULT_OPTIONS.cars);
+  });
+});

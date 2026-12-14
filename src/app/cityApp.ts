@@ -28,6 +28,12 @@ export interface CityAppOptions {
   autoCamera?: Partial<AutoCameraSettings>;
   labels?: Partial<LabelSettings>;
   pixelRatioCap?: number;
+  /**
+   * Weak GPUs (Raspberry Pi and the like): no antialiasing, low-power GPU, no shadows, AO, fire
+   * lights or CSG shells, and at most 20 frames per second. Fixed for the app's lifetime because
+   * antialiasing is a context creation flag.
+   */
+  lowPower?: boolean;
 }
 
 /** Fixed hour, or 'clock' to follow local time. */
@@ -84,14 +90,21 @@ export class CityApp {
   /** Shadow map refresh rate. The sun's frustum is fixed to the city, so only moving casters need it. */
   shadowHz = 30;
   private shadowClock = 0;
+  readonly lowPower: boolean;
+  /** Render rate cap; 0 renders on every animation frame. */
+  maxFps = 0;
+  private frameDebt = 0;
+  private lastFrame = 0;
 
   constructor(private container: HTMLElement, opts: CityAppOptions) {
-    this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+    this.lowPower = opts.lowPower ?? false;
+    const low = this.lowPower;
+    this.renderer = new THREE.WebGLRenderer({ antialias: !low, powerPreference: low ? 'low-power' : 'high-performance' });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, opts.pixelRatioCap ?? 2));
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.AgXToneMapping;
     this.renderer.toneMappingExposure = 1.0;
-    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.enabled = !low;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.renderer.shadowMap.autoUpdate = false;
     container.appendChild(this.renderer.domElement);
@@ -99,9 +112,13 @@ export class CityApp {
 
     this.lib = new AssetLibrary(opts.assetBase, this.renderer.capabilities.getMaxAnisotropy());
     this.env = new Environment(this.scene, this.renderer);
+    if (low) {
+      this.env.setShadowQuality('off');
+      this.maxFps = 20;
+    }
     this.city = new CityView(this.lib);
     this.cars = new CarSystem(this.lib);
-    this.fire = new FireSystem(this.lib, opts.assetBase, opts.fire);
+    this.fire = new FireSystem(this.lib, opts.assetBase, low ? { ...opts.fire, maxLights: 0, shells: false } : opts.fire);
     this.scene.add(this.city.root, this.cars.group, this.fire.group);
     this.walkerOpts = opts.walkers ?? {};
 
@@ -273,12 +290,12 @@ export class CityApp {
   }
 
   setShadowQuality(q: ShadowQuality): void {
-    this.env.setShadowQuality(q);
+    this.env.setShadowQuality(this.lowPower ? 'off' : q);
   }
 
   setAO(on: boolean): void {
-    this.ao = on;
-    if (on && !this.composer) {
+    this.ao = on && !this.lowPower;
+    if (this.ao && !this.composer) {
       const size = this.renderer.getSize(new THREE.Vector2());
       this.composer = new EffectComposer(this.renderer);
       this.composer.addPass(new RenderPass(this.scene, this.camera));
@@ -315,8 +332,19 @@ export class CityApp {
     const want = this.running && !this.disposed && this.onScreen && document.visibilityState !== 'hidden';
     if (want && !this.raf) {
       this.clock.update();
-      const loop = () => {
+      this.lastFrame = performance.now();
+      this.frameDebt = 0;
+      const loop = (now: number) => {
         this.raf = requestAnimationFrame(loop);
+        if (this.maxFps > 0) {
+          // Skipped frames leave the clock alone, so the next tick's dt covers them.
+          const interval = 1000 / this.maxFps;
+          this.frameDebt += now - this.lastFrame;
+          this.lastFrame = now;
+          // Slack for vsync jitter: three 60 Hz frames make one 20 fps frame, not four.
+          if (this.frameDebt < interval - 4) return;
+          this.frameDebt = Math.min(Math.max(0, this.frameDebt - interval), interval);
+        }
         this.tick();
       };
       this.raf = requestAnimationFrame(loop);

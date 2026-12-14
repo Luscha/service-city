@@ -1,4 +1,5 @@
 import type { LabelMode } from '@city/app/labels';
+import type { EffectivePower, PowerMode } from '@city/app/power';
 import { DEFAULT_THRESHOLDS } from '@city/model/incidents';
 import type { ShadowQuality } from '@city/world/environment';
 import type { TierScale } from './data/mapping';
@@ -45,6 +46,8 @@ export interface CityOptions {
   timeMode: 'fixed' | 'clock';
   hour: number;
 
+  /** Low overrides the performance options below for weak GPUs; auto picks it from the GPU. */
+  powerMode: PowerMode;
   maxWalkers: number;
   animHz: number;
   lodNear: number;
@@ -91,6 +94,7 @@ export const DEFAULT_OPTIONS: CityOptions = {
   autoResume: 30,
   timeMode: 'fixed',
   hour: 10.5,
+  powerMode: 'auto',
   maxWalkers: 160,
   animHz: 30,
   lodNear: 18,
@@ -109,4 +113,6 @@ export interface CityInstanceState {
   registry: string;
   services: number;
   districts: string[];
+  /** Effective render mode and why (the option, or what auto detected). */
+  power?: { mode: EffectivePower; reason: string };
 }
