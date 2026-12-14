@@ -5,7 +5,7 @@ building, service groups are districts, request rate sets the height, and errors
 buildings on fire. Pedestrians walk the calls between services; with Tempo they can replay real
 traces.
 
-![Service City: the services of a cluster as a city](img/screenshots/overview.jpg)
+![Service City: the services of a cluster as a city](https://raw.githubusercontent.com/Luscha/service-city/main/grafana-plugin/src/img/screenshots/overview.jpg)
 
 It reads the standard metrics of the Tempo metrics-generator (span metrics and service graphs)
 through ordinary panel queries, so time range, refresh and permissions all come from Grafana.
@@ -23,9 +23,9 @@ through ordinary panel queries, so time range, refresh and permissions all come 
 - **Walkers** along service-graph edges or replaying real traces, **labels**, a **tooltip**, a
   **click menu** with Explore links, and an optional **auto camera** that cuts to new fires.
 
-![A building on fire](img/screenshots/fire.jpg)
+![A building on fire](https://raw.githubusercontent.com/Luscha/service-city/main/grafana-plugin/src/img/screenshots/fire.jpg)
 
-![Workloads without traces](img/screenshots/no-traces.jpg)
+![Workloads without traces](https://raw.githubusercontent.com/Luscha/service-city/main/grafana-plugin/src/img/screenshots/no-traces.jpg)
 
 ## Requirements
 
@@ -67,7 +67,7 @@ feed a role. Queries named A..F are taken in the order of the table.
 Hover a building for its RED values and state; click it for *View traces*, *Request rate*, *Errors*
 and *Follow in dashboard*.
 
-![Tooltip](img/screenshots/tooltip.jpg)
+![Tooltip](https://raw.githubusercontent.com/Luscha/service-city/main/grafana-plugin/src/img/screenshots/tooltip.jpg)
 
 ## Installation
 

@@ -3,6 +3,12 @@
 All notable changes to Service City. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [semantic versioning](https://semver.org/).
 
+## 1.3.2 (2026-12-14)
+
+### Fixed
+
+- The plugin README shows its screenshots in the Grafana plugin catalog (absolute image links).
+
 ## 1.3.1 (2026-12-14)
 
 ### Fixed

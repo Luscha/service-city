@@ -12,7 +12,7 @@ jobs:
   release:
     runs-on: ubuntu-latest
     env:
-      # Optional repository secret; without it the plugin is released unsigned.
+      # Optional repository secret; without it, or without GRAFANA_ROOT_URLS or GRAFANA_COMMUNITY_SIGNATURE, the plugin is released unsigned.
       GRAFANA_ACCESS_POLICY_TOKEN: ${{ secrets.GRAFANA_ACCESS_POLICY_TOKEN }}
     steps:
       - uses: actions/checkout@v4
@@ -41,12 +41,12 @@ jobs:
           echo "VERSION=$version" >> "$GITHUB_ENV"
           echo "PLUGIN_ID=$(node -p "require('./dist/plugin.json').id")" >> "$GITHUB_ENV"
       - uses: actions/setup-node@v4
-        if: env.GRAFANA_ACCESS_POLICY_TOKEN != ''
+        if: env.GRAFANA_ACCESS_POLICY_TOKEN != '' && (vars.GRAFANA_ROOT_URLS != '' || vars.GRAFANA_COMMUNITY_SIGNATURE == 'true')
         with:
           node-version: 24
-      # With the repository variable GRAFANA_ROOT_URLS (comma separated) the signature is private to those Grafana servers.
+      # Private signature for the Grafana servers in GRAFANA_ROOT_URLS (comma separated); community once the catalog accepts the plugin.
       - name: Sign
-        if: env.GRAFANA_ACCESS_POLICY_TOKEN != ''
+        if: env.GRAFANA_ACCESS_POLICY_TOKEN != '' && (vars.GRAFANA_ROOT_URLS != '' || vars.GRAFANA_COMMUNITY_SIGNATURE == 'true')
         working-directory: grafana-plugin
         env:
           ROOT_URLS: ${{ vars.GRAFANA_ROOT_URLS }}
