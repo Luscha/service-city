@@ -83,5 +83,19 @@ Full documentation, every option and the development setup: the [project README]
 Copyright (C) 2026 mroggia. Licensed under the GNU AGPL v3.0 or later (`AGPL-3.0-or-later`, see
 `LICENSE`).
 
-3D models and sprites: Kenney (kenney.nl) and KayKit city packs, CC0; see `ASSETS_CREDITS`.
+3D models and sprites are CC0 (public domain) packs; credit is not required and is given anyway.
+Each pack's licence ships under `city/<pack>/`, and `ASSETS_CREDITS` lists them all.
+
+| Pack | Author | Download |
+|---|---|---|
+| City Kit (Commercial) | Kenney | https://kenney.nl/assets/city-kit-commercial |
+| City Kit (Suburban) | Kenney | https://kenney.nl/assets/city-kit-suburban |
+| City Kit (Industrial) | Kenney | https://kenney.nl/assets/city-kit-industrial |
+| City Kit (Roads) | Kenney | https://kenney.nl/assets/city-kit-roads |
+| Nature Kit | Kenney | https://kenney.nl/assets/nature-kit |
+| Car Kit | Kenney | https://kenney.nl/assets/car-kit |
+| Mini Characters | Kenney | https://kenney.nl/assets/mini-characters |
+| Particle Pack | Kenney | https://kenney.nl/assets/particle-pack |
+| City Builder Bits | KayKit (Kay Lousberg) | https://github.com/KayKit-Game-Assets/KayKit-City-Builder-Bits-1.0 |
+
 Bundled libraries (three.js, three-bvh-csg, three-mesh-bvh; MIT): see `THIRD_PARTY_LICENSES`.

@@ -20,7 +20,8 @@ import type { FireSettings } from '../world/fire';
 import { AutoCamera, type AutoCameraSettings } from './autoCamera';
 import { Labels, type LabelSettings } from './labels';
 import { StillOverlay, type DepthSnapshot } from './overlay';
-import { bakeSprites } from './sprites';
+import { fetchAtlas, loadSprites, bracket, type AtlasManifest } from './spriteAtlas';
+import { bakeSprites, releaseSprites, type Sprites } from './sprites';
 import { compileOverride, compileShadowDepth, compileVisible, gpuSettled, nextFrame, programsSettled, uploadTextures } from './warmup';
 
 export interface CityAppOptions {
@@ -52,6 +53,8 @@ const STILL_CAMERA_MS = 500;
 const STILL_FPS = 24;
 /** Shadow map size for still frames: one shadow pass per frame, released right after. */
 const STILL_SHADOWS: ShadowQuality = 'low';
+/** Hours the light may drift before shipped sprites are reloaded for it (a bake waits for a whole hour). */
+const ATLAS_STEP = 0.25;
 
 /** Fixed hour, or 'clock' to follow local time. */
 export type TimeOfDay = number | 'clock';
@@ -123,7 +126,12 @@ export class CityApp {
     /** 0: nothing drawn yet; 1: frames without shadows or depth pass while their programs compile; 2: full frames. */
     stage: 0 | 1 | 2;
     warming: boolean;
+    /** Sprites are being baked or loaded. */
     baking: boolean;
+    /** The shipped sprite atlas; undefined while it is asked for, null when there is none that fits (sprites are baked). */
+    atlas: AtlasManifest | null | undefined;
+    /** Cancels atlas requests on dispose. */
+    abort: AbortController;
     /** Camera of the full frame whose depth pass is being read back; the frame is drawn when it is in. */
     pending: THREE.PerspectiveCamera | null;
     /** The shadow map was rendered for the pending frame in a step of its own. */
@@ -134,8 +142,10 @@ export class CityApp {
    * Still-mode counters, for measurements (read them from the panel element's serviceCity). Phases
    * are ms of the first mount: assets (init), layout, models (loading the layout's models), build
    * (terrain and city), compilePlain and compileFull (waiting for the programs of the first frame
-   * and of shadows and the depth pass), firstFrame (drawing it), bake* (sprites: program wait,
-   * main-thread rendering, readback wait, main-thread keying and downsampling, longest stretch).
+   * and of shadows and the depth pass), firstFrame (drawing it), atlasLoad (sprites from the shipped
+   * atlas: from asking for it to having them decoded), bake* (sprites baked when there is no atlas:
+   * program wait, main-thread rendering, readback wait, main-thread keying and downsampling, longest
+   * stretch). `sprites`: where they came from, 'atlas' or 'bake'.
    * `at`: ms after the app was created when the city, the full frame and the sprites appeared.
    * gapMs/gapAt/gaps: longest gap between animation frames since then, when it ended, gaps over 300 ms.
    */
@@ -146,13 +156,16 @@ export class CityApp {
     bakeMs: 0,
     bakes: 0,
     programs: 0,
-    phases: { assets: 0, layout: 0, models: 0, build: 0, compilePlain: 0, firstFrame: 0, compileFull: 0, bakeCompile: 0, bakeRender: 0, bakeRead: 0, bakeCpu: 0, bakeLongest: 0 },
+    phases: { assets: 0, layout: 0, models: 0, build: 0, compilePlain: 0, firstFrame: 0, compileFull: 0, atlasLoad: 0, bakeCompile: 0, bakeRender: 0, bakeRead: 0, bakeCpu: 0, bakeLongest: 0 },
+    sprites: '' as '' | 'atlas' | 'bake',
     at: { city: 0, full: 0, sprites: 0 },
     gapMs: 0,
     gapAt: 0,
     gaps: 0,
   };
   private readonly born = performance.now();
+  /** When the shipped sprite atlas was asked for, for stillStats.phases.atlasLoad. */
+  private atlasAsked = 0;
   private gapRaf = 0;
   private gapPrev = 0;
   /** Depth pass material of still frames, kept so its programs are compiled once. */
@@ -161,8 +174,8 @@ export class CityApp {
   private warmKeep: THREE.Material[] = [];
   /** Target and camera of the shadow-only render: the camera sees nothing, so only the shadow pass draws. */
   private shadowOnly: { target: THREE.WebGLRenderTarget; cam: THREE.PerspectiveCamera } | null = null;
-  /** Shadows in still frames; takes effect on the next setShadowQuality(). */
-  stillShadows = true;
+  /** Shadows in still frames, off because their programs cost the Pi seconds of compiling on every page load; takes effect on the next setShadowQuality(). */
+  stillShadows = false;
   /** Still mode: minimum seconds between redraws caused by damage and look changes (0: right away). */
   redrawInterval = 2;
   private kit: CharacterKit | null = null;
@@ -171,12 +184,15 @@ export class CityApp {
   private frameDebt = 0;
   private lastFrame = 0;
 
+  private readonly assetBase: string;
+
   constructor(private container: HTMLElement, opts: CityAppOptions) {
+    this.assetBase = opts.assetBase;
     this.lowPower = opts.lowPower ?? false;
     this.still = opts.still ?? false;
     const low = this.lowPower;
-    // Sprites are keyed out of an aliased render, so still mode has no antialiasing either.
-    this.renderer = new THREE.WebGLRenderer({ antialias: !low && !this.still, powerPreference: low ? 'low-power' : 'high-performance' });
+    // The still frame is drawn rarely, so it can afford MSAA; the sprite bake renders into its own unsampled targets.
+    this.renderer = new THREE.WebGLRenderer({ antialias: !low || this.still, powerPreference: low ? 'low-power' : 'high-performance' });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, opts.pixelRatioCap ?? 2));
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.AgXToneMapping;
@@ -194,7 +210,7 @@ export class CityApp {
       this.maxFps = 20;
     }
     if (this.still) {
-      this.env.setShadowQuality(STILL_SHADOWS);
+      this.env.setShadowQuality(this.stillShadows ? STILL_SHADOWS : 'off');
       this.maxFps = STILL_FPS;
     }
     this.city = new CityView(this.lib);
@@ -237,6 +253,8 @@ export class CityApp {
         stage: 0,
         warming: false,
         baking: false,
+        atlas: undefined,
+        abort: new AbortController(),
         pending: null,
         shadowFresh: false,
         arrived: null,
@@ -260,6 +278,7 @@ export class CityApp {
 
   async init(): Promise<void> {
     const t0 = performance.now();
+    if (this.stillView) this.askAtlas(this.stillView);
     await this.fire.init();
     const kit = await loadCharacters(this.lib);
     this.kit = kit;
@@ -775,20 +794,77 @@ export class CityApp {
     s.dirty = true;
   }
 
-  /** Starts a sprite bake when there are no sprites yet or the light has changed by an hour; the old ones show meanwhile. */
+  /**
+   * Asks for the shipped sprite atlas alongside the other assets; its sheets for the current hour
+   * load right away, so they are usually in before the first frame. Sheets rendered with other tone
+   * mapping than the renderer's do not fit and are baked instead.
+   */
+  private askAtlas(s: NonNullable<CityApp['stillView']>): void {
+    this.atlasAsked = performance.now();
+    fetchAtlas(this.assetBase, s.abort.signal)
+      .then(
+        (m) => {
+          const r = this.renderer;
+          if (TONE[m.toneMapping as ToneMap] === r.toneMapping && m.exposure === r.toneMappingExposure) return m;
+          console.info(`Service City: shipped sprites are for ${m.toneMapping} at exposure ${m.exposure}; baking them for this tone mapping`);
+          return null;
+        },
+        (e) => {
+          if (!s.abort.signal.aborted) console.info('Service City: no shipped sprites, baking them:', e?.message ?? e);
+          return null;
+        },
+      )
+      .then((m) => {
+        if (this.stillView !== s) return;
+        s.atlas = m;
+        if (Number.isNaN(s.hour)) s.hour = this.timeOfDay === 'clock' ? localHour() : this.timeOfDay;
+        this.ensureSprites(s);
+      });
+  }
+
+  /**
+   * Gets sprites when there are none yet or the light has changed: from the shipped atlas when it
+   * fits, else by baking them (once the first frame is up, and again when the light is an hour
+   * off). The old sprites show meanwhile.
+   */
   private ensureSprites(s: NonNullable<CityApp['stillView']>): void {
-    const kit = this.kit;
+    if (s.baking || s.atlas === undefined) return;
     const sp = s.overlay.sprites;
-    if (!kit || s.baking || (sp && Math.abs(sp.hour - s.hour) < 1)) return;
+    const atlas = s.atlas;
+    if (atlas) {
+      const hour = bracket(atlas, s.hour).hour;
+      if (sp && Math.abs(sp.hour - hour) < ATLAS_STEP) return;
+      s.baking = true;
+      loadSprites(this.assetBase, atlas, hour, s.abort.signal).then(
+        (loaded) => {
+          if (!loaded || this.stillView !== s) {
+            if (loaded) releaseSprites(loaded);
+            return;
+          }
+          s.baking = false;
+          if (!this.stillStats.at.sprites) this.stillStats.phases.atlasLoad = Math.round(performance.now() - this.atlasAsked);
+          this.useSprites(s, loaded, 'atlas');
+        },
+        (e) => {
+          if (this.stillView !== s) return;
+          console.warn('Service City: shipped sprites failed to load, baking them', e);
+          s.atlas = null;
+          s.baking = false;
+          this.ensureSprites(s);
+        },
+      );
+      return;
+    }
+    const kit = this.kit;
+    if (!kit || s.stage === 0 || (sp && Math.abs(sp.hour - s.hour) < 1)) return;
     s.baking = true;
     bakeSprites(this.renderer, this.env, s.hour, kit, this.lib, [...DRIVEN_CARS, FIRETRUCK], () => this.stillView === s).then(
       (baked) => {
         if (!baked || this.stillView !== s) return;
         s.baking = false;
-        s.overlay.sprites = baked;
         const st = this.stillStats;
         st.bakeMs = Math.round(baked.ms);
-        if (!st.bakes) {
+        if (!st.bakes && baked.stats) {
           Object.assign(st.phases, {
             bakeCompile: Math.round(baked.stats.compile),
             bakeRender: Math.round(baked.stats.render),
@@ -796,9 +872,9 @@ export class CityApp {
             bakeCpu: Math.round(baked.stats.cpu),
             bakeLongest: Math.round(baked.stats.longest),
           });
-          st.at.sprites = Math.round(performance.now() - this.born);
         }
         st.bakes++;
+        this.useSprites(s, baked, 'bake');
         // The 3D walkers are never drawn in still mode: their buffers go until the next bake.
         for (const p of kit.protos) {
           p.scene.traverse((o) => {
@@ -814,6 +890,15 @@ export class CityApp {
         console.error('Service City: sprite bake failed', e);
       },
     );
+  }
+
+  private useSprites(s: NonNullable<CityApp['stillView']>, sp: Sprites, from: 'atlas' | 'bake'): void {
+    const old = s.overlay.sprites;
+    s.overlay.sprites = sp;
+    if (old) releaseSprites(old);
+    const st = this.stillStats;
+    st.sprites = from;
+    if (!st.at.sprites) st.at.sprites = Math.round(performance.now() - this.born);
   }
 
   /** Longest gap between animation frames, for stillStats; pauses while the page is hidden. */
@@ -937,6 +1022,7 @@ export class CityApp {
     this.auto.detach();
     this.labels.dispose();
     cancelAnimationFrame(this.gapRaf);
+    this.stillView?.abort.abort();
     this.stillView?.overlay.dispose();
     this.stillView = null;
     this.depthMaterial?.dispose();

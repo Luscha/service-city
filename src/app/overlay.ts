@@ -2,7 +2,7 @@ import type * as THREE from 'three';
 import type { CarSystem } from '../npc/cars';
 import type { WalkerSystem } from '../npc/walkers';
 import type { FireSystem } from '../world/fire';
-import { cellRect, dirIndex, walkerCell, type SpriteSheet, type Sprites } from './sprites';
+import { cellRect, dirIndex, releaseSprites, walkerCell, type SpriteSheet, type Sprites } from './sprites';
 
 /** Depth of a still frame, packed as three's RGBADepthPacking, read back once per frame. */
 export interface DepthSnapshot {
@@ -245,6 +245,7 @@ export class StillOverlay {
   dispose(): void {
     this.models.canvas.remove();
     this.particles.canvas.remove();
+    if (this.sprites) releaseSprites(this.sprites);
     this.sprites = null;
     this.depth = null;
     this.items = [];

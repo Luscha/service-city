@@ -409,18 +409,19 @@ quarter of a second for one frame of the city cannot animate it, so the panel st
   drags redraw at most twice a second and once more when they stop; damage and look changes at most
   once per *Redraw interval*.
 - Walkers, cars, smoke and fire move on a 2D canvas above that frame at *Overlay fps*, on the CPU.
-  The simulation is the same as in full mode. Walker and car sprites are rendered from the 3D models at
-  startup (13 characters in 8 directions with walk, idle and sitting poses; every car in 16
-  directions) and scaled by distance; smoke and fire use the particle sprites. Each still frame also
+  The simulation is the same as in full mode. Walker and car sprites ship pre-rendered from the 3D
+  models (13 characters in 8 directions with walk, idle and sitting poses; every car in 16
+  directions) and are scaled by distance; smoke and fire use the particle sprites. Each still frame also
   draws a half-size depth pass, so sprites hide behind buildings, trees and hills.
-- Each still frame has shadows from a small shadow map that is released right after, and models of
-  one asset kit share a single texture: about 8 textures stay on the GPU instead of about 170.
+- Still frames are antialiased and have no shadows (their shaders took a Raspberry Pi seconds to
+  compile on every page load). Models of one asset kit share a single texture: about 8 textures
+  stay on the GPU instead of about 170.
 - The auto camera cuts between views (incidents first, as usual) instead of flying, and skips
   street-level shots.
 - Labels, tooltips and the click menu work as in full mode.
 
 Low power also overrides the options above while it is active, without changing them: pixel ratio
-1, no antialiasing or fire lights, a low-power GPU request, at most 30 walkers, 300 fire particles
+1, no fire lights, a low-power GPU request, at most 30 walkers, 300 fire particles
 and 6 cars, and burnt-out buildings keep the damage shader but skip the cut-out shell. In *Auto*,
 the panel editor shows which mode this browser runs in and why. Firefox hides the GPU name behind
 "Generic Renderer" and has no `navigator.deviceMemory`; there the WebGL vendor decides (Broadcom, or
@@ -449,7 +450,8 @@ npm run build
 ```
 
 URL parameters: `seed`, `n` (number of services), `labels` (`off|names|red|incidents`), `auto=1`
-(auto camera), `shadows`, `ao=1`, `nogui`, `debug=damage` (the damage stages side by side).
+(auto camera), `shadows`, `ao=1`, `nogui`, `debug=damage` (the damage stages side by side),
+`power=low` (the still city of low power; add `tone=AgX&exposure=1` for the shipped sprites).
 
 ![The demo app with its control panel](docs/media/demo.jpg)
 
@@ -479,6 +481,14 @@ How the core is shared:
   `dispose()` frees GPU resources, observers, listeners and the WebGL context.
 - Assets: `assets-manifest.json` lists the models and sprites the core can load; the build copies
   them to `dist/city/`, served at `public/plugins/<plugin id>/city/`.
+- Low power sprites: `assets/sprites/` holds the walker and car sheets pre-rendered for a few hours
+  (lossless WebP and `manifest.json`), shipped as `city/sprites/`. They are generated, not drawn:
+  after changing `src/app/sprites.ts`, `src/world/environment.ts`, `src/world/assets.ts`, the
+  character or car models or three.js, run `npm run sprites` in the repo root (Playwright's Chromium
+  with SwiftShader, so any machine gives the same images) and commit the result; a Vitest check
+  fails while they are stale. `npm run sprites -- --check` also reports how far the blends between
+  hours are from exact bakes, and `node tools/compare-sprites.mjs [chromium|firefox] [hour...]`
+  compares the shipped sprites with a runtime bake in the demo app.
 - Plugin code: `src/module.ts` (options), `src/components/CityPanel.tsx` (panel, tooltip, menu),
   `src/data/` (frames → rows, roles, district rules, mapping, first-seen registry, links, trace
   walkers). `src/__fixtures__/` holds frames recorded from a real cluster through Grafana's

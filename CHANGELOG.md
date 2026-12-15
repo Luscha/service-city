@@ -3,6 +3,26 @@
 All notable changes to Service City. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [semantic versioning](https://semver.org/).
 
+## 1.3.3 (2026-12-15)
+
+### Changed
+
+- *Low power* no longer bakes its walker and car sprites on the GPU after each mount: the plugin
+  ships them pre-rendered (`city/sprites/`, about 6 MB) and loads them with the other assets, so
+  people, cars and fire show with the city instead of half a minute later, without the bake's
+  shader compile and stalls. The sprites look the same; hours between the shipped ones blend the
+  two nearest. They are still baked in the browser when the shipped ones are missing or the tone
+  mapping differs (the demo app's default). `stillStats` gains `phases.atlasLoad` and `sprites`
+  (`atlas` or `bake`).
+- *Low power* draws its still city with antialiasing (MSAA), so distant streets and roofs no longer
+  look jagged; the still frame is redrawn rarely, so the cost is small.
+- *Low power* draws no shadows: their shaders cost a Raspberry Pi seconds of compiling on every
+  page load, which froze playlist slides. Full power keeps them.
+
+### Fixed
+
+- The plugin README lists every 3D asset pack with its author and download page.
+
 ## 1.3.2 (2026-12-14)
 
 ### Fixed

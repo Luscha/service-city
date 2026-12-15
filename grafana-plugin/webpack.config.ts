@@ -102,6 +102,8 @@ const config = async (env: Env): Promise<Configuration> => {
           { from: 'img', to: 'img' },
           ...manifest.files.map((f) => ({ from: path.join(ASSETS, f), to: `city/${f}` })),
           ...manifest.packs.map((p) => ({ from: path.join(ASSETS, p, 'LICENSE.txt'), to: `city/${p}/LICENSE.txt` })),
+          // Still-mode sprites baked from the models (npm run sprites in the repo root).
+          { from: path.join(ASSETS, 'sprites'), to: 'city/sprites' },
         ],
       }),
       new ThirdPartyLicenses(),

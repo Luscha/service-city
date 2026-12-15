@@ -13,7 +13,11 @@ export const WALKER_DIRS = 8;
 export const CAR_DIRS = 16;
 /** Walk cycle frames; sprinting reuses them at the sprint stride. */
 export const WALK_FRAMES = 4;
-const FRAMES = WALK_FRAMES + 2;
+/** Poses per walker direction: the walk frames, idle and sitting. */
+export const FRAMES = WALK_FRAMES + 2;
+/** Cell widths of the sheets, in sheet pixels. */
+export const WALKER_CELL_W = 40;
+export const CAR_CELL_W = 72;
 const SUPERSAMPLE = 2;
 /** Side of the offscreen pages the cells are rendered on (capped by the GPU's limits). */
 const PAGE_MAX = 2048;
@@ -25,7 +29,7 @@ const KEY = [255, 0, 255] as const;
  * SPRITE_ELEVATION, with the model's origin at (ax, ay) and `worldH` world units across its height.
  */
 export interface SpriteSheet {
-  image: HTMLCanvasElement;
+  image: HTMLCanvasElement | ImageBitmap;
   cellW: number;
   cellH: number;
   cols: number;
@@ -42,7 +46,8 @@ export interface Sprites {
   /** Hour of the light the sheets were rendered in. */
   hour: number;
   ms: number;
-  stats: BakeStats;
+  /** Null for sheets loaded from the shipped atlas. */
+  stats: BakeStats | null;
 }
 
 export function cellRect(s: SpriteSheet, k: number): [number, number] {
@@ -109,7 +114,7 @@ export async function bakeSprites(renderer: THREE.WebGLRenderer, env: Environmen
   const { walkers, carCam } = slice('cpu', () => {
     const walkerBox = posedBounds(kit);
     const carBox = cars.map((id) => rig(lib.get(id).scene, CAR_SCALE)).reduce((a, b) => ({ h: Math.max(a.h, b.h), r: Math.max(a.r, b.r) }));
-    return { walkers: sheetCamera(walkerBox.h, walkerBox.r, 40), carCam: sheetCamera(carBox.h, carBox.r * 1.05, 72) };
+    return { walkers: sheetCamera(walkerBox.h, walkerBox.r, WALKER_CELL_W), carCam: sheetCamera(carBox.h, carBox.r * 1.05, CAR_CELL_W) };
   });
   const walkerSheet = newSheet(walkers, kit.protos.length * FRAMES * WALKER_DIRS, WALKER_DIRS);
   const carSheet = newSheet(carCam, cars.length * CAR_DIRS, CAR_DIRS);
@@ -180,7 +185,7 @@ export async function bakeSprites(renderer: THREE.WebGLRenderer, env: Environmen
       }
       held.current.obj.rotation.y = ((k % CAR_DIRS) * Math.PI * 2) / CAR_DIRS;
     };
-    const sheets: [SpriteSheet, THREE.Camera, number, (k: number) => void][] = [
+    const sheets: [SpriteSheet & { image: HTMLCanvasElement }, THREE.Camera, number, (k: number) => void][] = [
       [walkerSheet, walkers.cam, kit.protos.length * FRAMES * WALKER_DIRS, useWalker],
       [carSheet, carCam.cam, cars.length * CAR_DIRS, useCar],
     ];
@@ -283,7 +288,12 @@ function sheetCamera(h: number, r: number, cellW: number): SheetCamera {
   return { cam, cellW, cellH, ax: (o.x * 0.5 + 0.5) * cellW, ay: (0.5 - o.y * 0.5) * cellH, worldH: hh * 2 };
 }
 
-function newSheet(c: SheetCamera, count: number, dirs: number): SpriteSheet {
+/** Closes sheet images that hold decoded pixels outside the garbage collector's reach. */
+export function releaseSprites(sp: Sprites): void {
+  for (const s of [sp.walkers, sp.cars]) if (typeof ImageBitmap !== 'undefined' && s.image instanceof ImageBitmap) s.image.close();
+}
+
+function newSheet(c: SheetCamera, count: number, dirs: number): SpriteSheet & { image: HTMLCanvasElement } {
   const cols = Math.max(1, Math.ceil(Math.sqrt((count * c.cellH) / c.cellW)));
   const image = document.createElement('canvas');
   image.width = cols * c.cellW;
@@ -299,7 +309,7 @@ async function bakeSheet(
   renderer: THREE.WebGLRenderer,
   scene: THREE.Scene,
   cam: THREE.Camera,
-  sheet: SpriteSheet,
+  sheet: SpriteSheet & { image: HTMLCanvasElement },
   count: number,
   pose: (k: number) => void,
   target: THREE.WebGLRenderTarget,

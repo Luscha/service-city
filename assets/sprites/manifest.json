@@ -1,0 +1,113 @@
+{
+ "version": 1,
+ "toneMapping": "AgX",
+ "exposure": 1,
+ "elevationDeg": 32,
+ "frames": 6,
+ "characterScale": 0.4,
+ "carScale": 0.3,
+ "characters": [
+  "kenney-mini-characters/character-male-a",
+  "kenney-mini-characters/character-male-b",
+  "kenney-mini-characters/character-male-c",
+  "kenney-mini-characters/character-male-d",
+  "kenney-mini-characters/character-male-e",
+  "kenney-mini-characters/character-male-f",
+  "kenney-mini-characters/character-male-g",
+  "kenney-mini-characters/character-female-a",
+  "kenney-mini-characters/character-female-b",
+  "kenney-mini-characters/character-female-c",
+  "kenney-mini-characters/character-female-d",
+  "kenney-mini-characters/character-female-e",
+  "kenney-mini-characters/character-female-f"
+ ],
+ "cars": [
+  "kenney-car-kit/sedan",
+  "kenney-car-kit/taxi",
+  "kenney-car-kit/suv",
+  "kenney-car-kit/van",
+  "kenney-car-kit/hatchback-sports",
+  "kenney-car-kit/delivery",
+  "kenney-car-kit/sedan-sports",
+  "kenney-car-kit/police",
+  "kenney-car-kit/firetruck"
+ ],
+ "sourceHash": "8b83fb0054127f19ef52a0899ae1be7fc1d7677960bf8e344c911b4a83671a82",
+ "generatedBy": "tools/bake-sprites.mjs",
+ "sheets": {
+  "walkers": {
+   "cellW": 40,
+   "cellH": 53,
+   "cols": 29,
+   "ax": 20,
+   "ay": 40.65474688581855,
+   "worldH": 0.45809465120045273,
+   "dirs": 8,
+   "width": 1160,
+   "height": 1166
+  },
+  "cars": {
+   "cellW": 72,
+   "cellH": 67,
+   "cols": 12,
+   "ax": 36,
+   "ay": 46.4358969620576,
+   "worldH": 1.120053890760708,
+   "dirs": 16,
+   "width": 864,
+   "height": 804
+  }
+ },
+ "variants": [
+  {
+   "hour": 5,
+   "walkers": "walkers-05.00.webp",
+   "cars": "cars-05.00.webp"
+  },
+  {
+   "hour": 5.5,
+   "walkers": "walkers-05.50.webp",
+   "cars": "cars-05.50.webp"
+  },
+  {
+   "hour": 7,
+   "walkers": "walkers-07.00.webp",
+   "cars": "cars-07.00.webp"
+  },
+  {
+   "hour": 8.5,
+   "walkers": "walkers-08.50.webp",
+   "cars": "cars-08.50.webp"
+  },
+  {
+   "hour": 10.5,
+   "walkers": "walkers-10.50.webp",
+   "cars": "cars-10.50.webp"
+  },
+  {
+   "hour": 13,
+   "walkers": "walkers-13.00.webp",
+   "cars": "cars-13.00.webp"
+  },
+  {
+   "hour": 17.5,
+   "walkers": "walkers-17.50.webp",
+   "cars": "cars-17.50.webp"
+  },
+  {
+   "hour": 19.5,
+   "walkers": "walkers-19.50.webp",
+   "cars": "cars-19.50.webp"
+  },
+  {
+   "hour": 20.5,
+   "walkers": "walkers-20.50.webp",
+   "cars": "cars-20.50.webp"
+  },
+  {
+   "hour": 21,
+   "walkers": "walkers-21.00.webp",
+   "cars": "cars-21.00.webp"
+  }
+ ]
+}

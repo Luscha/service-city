@@ -20,6 +20,8 @@ const app = new CityApp(container, {
   walkers: { ...walkerParams, shadows: params.get('walkerShadows') !== '0' },
   autoCamera: { enabled: params.get('auto') === '1', resumeAfter: Number(params.get('resume') ?? 20) },
   labels: { mode: (params.get('labels') as LabelMode) ?? 'incidents' },
+  lowPower: params.get('power') === 'low',
+  still: params.get('power') === 'low',
 });
 
 const state = {
@@ -136,7 +138,7 @@ function buildGui() {
   render.add(state, 'ao').name('ambient occlusion').onChange((v: boolean) => app.setAO(v));
   render.add(state, 'tone', ['AgX', 'ACES', 'Neutral']).name('tone mapping').onChange(() => app.setToneMapping(state.tone, state.exposure));
   render.add(state, 'exposure', 0.4, 2, 0.05).onChange(() => app.setToneMapping(state.tone, state.exposure));
-  render.add(state, 'hour', 5, 21, 0.1).name('time of day').onChange((h: number) => app.env.setHour(h));
+  render.add(state, 'hour', 5, 21, 0.1).name('time of day').onChange((h: number) => app.setTimeOfDay(h));
   render.add({ frame: () => app.frame() }, 'frame').name('reset camera');
   if (params.has('nogui')) {
     gui.hide();
@@ -256,7 +258,7 @@ async function damageStages() {
 
 async function main() {
   app.setShadowQuality(state.shadows);
-  app.env.setHour(state.hour);
+  app.setTimeOfDay(state.hour);
   app.setToneMapping(state.tone, state.exposure);
   if (state.ao) app.setAO(true);
   await app.init();
