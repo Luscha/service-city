@@ -1,4 +1,5 @@
-import { CELL, MEDIAN_LOCAL, key } from './grid';
+import { key } from './grid';
+import type { Lattice, SlotPlan } from './lattice';
 import type { Dir, RoadShape, RoadTile, TileKind } from './types';
 
 
@@ -18,61 +19,56 @@ export class TileMap {
   }
 }
 
-/**
- * Tile classes for the built blocks and park cells. Each block is ringed by road; parks only get
- * their cell perimeter. Where blocks meet across a cell boundary there is an avenue
- * (road, median, road) that cross streets continue through.
- */
-export function classifyTiles(blocks: Set<string>, parkCells: Set<string>): TileMap {
-  const map = new TileMap();
-  const parkBlock = (bx: number, bz: number) => parkCells.has(key(Math.floor(bx / 2), Math.floor(bz / 2)));
-  const built = (bx: number, bz: number) => blocks.has(key(bx, bz)) || parkBlock(bx, bz);
-  const origin = (bx: number, bz: number): [number, number] => {
-    const cx = Math.floor(bx / 2), cz = Math.floor(bz / 2);
-    return [cx * CELL + (bx - 2 * cx === 0 ? 1 : 7), cz * CELL + (bz - 2 * cz === 0 ? 1 : 7)];
-  };
-  const parse = (k: string) => k.split(',').map(Number) as [number, number];
+export interface BuiltSlot {
+  sx: number;
+  sz: number;
+  park: boolean;
+  /** Interior streets of a zoned slot; filler and park slots have none. */
+  plan?: SlotPlan;
+}
 
-  for (const [cx, cz] of [...parkCells].map(parse).sort((a, b) => a[1] - b[1] || a[0] - b[0])) {
-    const ox = cx * CELL, oz = cz * CELL;
-    for (let lx = 0; lx <= 12; lx++) {
-      for (let lz = 0; lz <= 12; lz++) map.set(ox + lx, oz + lz, lx === 0 || lx === 12 || lz === 0 || lz === 12 ? 'road' : 'park');
-    }
-  }
-  const list = [...blocks].map(parse).sort((a, b) => a[1] - b[1] || a[0] - b[0]);
-  for (const [bx, bz] of list) {
-    const [i0, j0] = origin(bx, bz);
-    for (let i = i0 - 1; i <= i0 + 5; i++) {
-      for (let j = j0 - 1; j <= j0 + 5; j++) {
-        const edge = i === i0 - 1 || i === i0 + 5 || j === j0 - 1 || j === j0 + 5;
-        if (edge) map.set(i, j, 'road');
-        else if (map.get(i, j) !== 'road') map.set(i, j, 'block');
+/**
+ * Tile classes for the built slots. Each slot is ringed by road and cut by its plan's streets.
+ * Where two built slots meet across an avenue line the median runs between their lanes, opened
+ * where streets from both sides line up; where four meet at two avenues the centre is a plaza.
+ */
+export function classifyTiles(lat: Lattice, slots: BuiltSlot[]): TileMap {
+  const map = new TileMap();
+  const built = new Set(slots.map((s) => key(s.sx, s.sz)));
+  const list = slots.slice().sort((a, b) => a.sz - b.sz || a.sx - b.sx);
+  for (const s of list) {
+    const r = lat.slot(s.sx, s.sz);
+    for (let i = r.x0 - 1; i <= r.x0 + r.w; i++) {
+      for (let j = r.z0 - 1; j <= r.z0 + r.d; j++) {
+        const edge = i === r.x0 - 1 || i === r.x0 + r.w || j === r.z0 - 1 || j === r.z0 + r.d;
+        map.set(i, j, edge ? 'road' : s.park ? 'park' : 'block');
       }
     }
+    for (const [i, j] of s.plan?.streets ?? []) map.set(i, j, 'road');
+    for (const [i, j] of s.plan?.paths ?? []) map.set(i, j, 'path');
   }
 
   const road = (i: number, j: number) => map.get(i, j) === 'road';
-  const all = [...list, ...[...parkCells].map(parse).flatMap(([cx, cz]) => [[2 * cx, 2 * cz], [2 * cx + 1, 2 * cz], [2 * cx, 2 * cz + 1], [2 * cx + 1, 2 * cz + 1]] as [number, number][])];
   const avenue: [number, number, TileKind][] = [];
-  for (const [bx, bz] of all) {
-    const [i0, j0] = origin(bx, bz);
-    if (bx % 2 !== 0 && built(bx + 1, bz)) {
-      const c = Math.floor(bx / 2) * CELL + MEDIAN_LOCAL;
-      for (let j = j0 - 1; j <= j0 + 5; j++) {
-        const cross = (road(c - 1, j) && road(c - 2, j)) || (road(c + 1, j) && road(c + 2, j));
+  for (const s of list) {
+    const r = lat.slot(s.sx, s.sz);
+    const east = lat.avenue(0, s.sx + 1) && built.has(key(s.sx + 1, s.sz));
+    const south = lat.avenue(1, s.sz + 1) && built.has(key(s.sx, s.sz + 1));
+    if (east) {
+      const c = lat.median(0, s.sx + 1);
+      for (let j = r.z0 - 1; j <= r.z0 + r.d; j++) {
+        const cross = road(c - 1, j) && road(c - 2, j) && road(c + 1, j) && road(c + 2, j);
         avenue.push([c, j, cross ? 'road' : 'median']);
       }
     }
-    if (bz % 2 !== 0 && built(bx, bz + 1)) {
-      const r = Math.floor(bz / 2) * CELL + MEDIAN_LOCAL;
-      for (let i = i0 - 1; i <= i0 + 5; i++) {
-        const cross = (road(i, r - 1) && road(i, r - 2)) || (road(i, r + 1) && road(i, r + 2));
-        avenue.push([i, r, cross ? 'road' : 'median']);
+    if (south) {
+      const c = lat.median(1, s.sz + 1);
+      for (let i = r.x0 - 1; i <= r.x0 + r.w; i++) {
+        const cross = road(i, c - 1) && road(i, c - 2) && road(i, c + 1) && road(i, c + 2);
+        avenue.push([i, c, cross ? 'road' : 'median']);
       }
     }
-    if (bx % 2 !== 0 && bz % 2 !== 0 && built(bx + 1, bz) && built(bx, bz + 1) && built(bx + 1, bz + 1)) {
-      avenue.push([Math.floor(bx / 2) * CELL + MEDIAN_LOCAL, Math.floor(bz / 2) * CELL + MEDIAN_LOCAL, 'plaza']);
-    }
+    if (east && south && built.has(key(s.sx + 1, s.sz + 1))) avenue.push([lat.median(0, s.sx + 1), lat.median(1, s.sz + 1), 'plaza']);
   }
   for (const [i, j, k] of avenue) if (map.get(i, j) !== 'road' || k === 'road') map.set(i, j, k);
   return map;
@@ -126,7 +122,7 @@ export function openMask(map: TileMap, i: number, j: number): number {
  */
 export function buildRoads(map: TileMap): RoadTile[] {
   const roads: RoadTile[] = [];
-  const walkSide = (k: TileKind) => k === 'block' || k === 'park' || k === 'median' || k === 'island';
+  const walkSide = (k: TileKind) => k === 'block' || k === 'park' || k === 'median' || k === 'island' || k === 'path';
   const entries = [...map.entries()].filter(([, , k]) => k === 'road').sort((a, b) => a[1] - b[1] || a[0] - b[0]);
   for (const [i, j] of entries) {
     const open = openMask(map, i, j);

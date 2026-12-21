@@ -1,5 +1,6 @@
 import GUI from 'lil-gui';
 import * as THREE from 'three';
+import { normalizeSeed } from '../layout/lattice';
 import { addRandomService, generateDataset } from '../model/fake';
 import type { Dataset } from '../model/types';
 import type { ShadowQuality } from '../world/environment';
@@ -22,10 +23,12 @@ const app = new CityApp(container, {
   labels: { mode: (params.get('labels') as LabelMode) ?? 'incidents' },
   lowPower: params.get('power') === 'low',
   still: params.get('power') === 'low',
+  layoutSeed: params.get('seed') ?? undefined,
 });
 
 const state = {
-  seed: Number(params.get('seed') ?? 7),
+  seed: Number(params.get('data') ?? 7),
+  layoutSeed: normalizeSeed(params.get('seed')),
   services: Number(params.get('n') ?? 45),
   added: 0,
   shadows: (params.get('shadows') as ShadowQuality) ?? 'high',
@@ -73,7 +76,8 @@ async function addServices(n: number): Promise<string[]> {
 function buildGui() {
   const gui = new GUI({ title: 'Service City' });
   const data = gui.addFolder('Data');
-  data.add(state, 'seed', 1, 999, 1).onFinishChange(regenerate);
+  data.add(state, 'seed', 1, 999, 1).name('data seed').onFinishChange(regenerate);
+  data.add(state, 'layoutSeed').name('layout seed').onFinishChange((v: string) => app.setLayoutSeed(v));
   data.add(state, 'services', 5, 72, 1).onFinishChange(regenerate);
   data.add({ add: () => addServices(1) }, 'add').name('add service');
   data.add({ add5: () => addServices(5) }, 'add5').name('add 5 services');

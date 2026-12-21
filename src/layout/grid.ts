@@ -1,18 +1,6 @@
 import type { Dir, DistrictStyle } from './types';
 import { hash32 } from '../util/hash';
 
-/**
- * Cell = one district slot of 2x2 blocks. Along each axis a cell is
- *   road | block(5) | road | block(5) | road | median
- * so neighbouring cells share an avenue (road, median, road).
- */
-export const CELL = 14;
-export const ROAD_LOCAL = [0, 6, 12] as const;
-export const BLOCK_LOCAL = [1, 7] as const;
-export const MEDIAN_LOCAL = 13;
-export const BLOCK = 5;
-export const PLOT = 2;
-
 /** Top surfaces. Kenney road tiles are 0.02 thick at y=0. */
 export const ROAD_Y = 0.02;
 export const WALK_Y = 0.05;
@@ -26,22 +14,6 @@ export const RING_INSET = 0.25;
 export const CURB_INSET = 0.085;
 
 export const key = (a: number, b: number): string => `${a},${b}`;
-
-/** Square spiral around the origin: 0:(0,0) 1:(1,0) 2:(1,1) 3:(0,1) 4:(-1,1) ... */
-const spiralCache: [number, number][] = [[0, 0]];
-export function spiral(index: number): [number, number] {
-  while (spiralCache.length <= index) {
-    let [x, z] = spiralCache[spiralCache.length - 1];
-    const ring = Math.max(Math.abs(x), Math.abs(z));
-    if (x === ring && z === -ring) x++;
-    else if (x === ring && z < ring) z++;
-    else if (z === ring && x > -ring) x--;
-    else if (x === -ring && z > -ring) z--;
-    else x++;
-    spiralCache.push([x, z]);
-  }
-  return spiralCache[index];
-}
 
 /** Rotate a ground vector by quarter turns the way three.js rotation.y = q*PI/2 does. */
 export function rotQ(x: number, z: number, q: number): [number, number] {

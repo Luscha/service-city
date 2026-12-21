@@ -62,7 +62,8 @@ feed a role. Queries named A..F are taken in the order of the table.
 - **Health**: the worse of the error ratio and p95 against a per-kind baseline, with the thresholds
   under *Health thresholds*.
 - **Stability**: buildings are placed in first-seen order, stored per browser; *Layout stability ›
-  Frozen city* pins that order in the dashboard.
+  Frozen city* pins that order in the dashboard. *Layout seed* picks the street grid and block
+  sizes: change it to reshuffle the city.
 
 Hover a building for its RED values and state; click it for *View traces*, *Request rate*, *Errors*
 and *Follow in dashboard*.

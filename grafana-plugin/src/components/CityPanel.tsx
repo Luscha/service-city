@@ -95,6 +95,7 @@ const City = (props: Props & { power: PowerDecision }) => {
       fire: { budget: options.particleBudget },
       autoCamera: { enabled: options.autoCamera, resumeAfter: options.autoResume },
       labels: { mode: options.labels, fontFamily: theme.typography.fontFamily },
+      layoutSeed: options.layoutSeed,
     });
     appRef.current = app;
     // Handle for browser automation (screenshots, perf checks); not part of any API.
@@ -158,6 +159,7 @@ const City = (props: Props & { power: PowerDecision }) => {
       app.walkers.setShadows(options.walkerShadows);
     }
     app.cars.setCount(options.cars);
+    app.setLayoutSeed(options.layoutSeed);
     if (app.still) {
       app.redrawInterval = options.redrawInterval;
       app.maxFps = options.overlayFps;

@@ -151,6 +151,15 @@ export const plugin = new PanelPlugin<CityOptions>(CityPanel).setNoPadding().set
       settings: { min: 0 },
     })
 
+    .addTextInput({
+      path: 'layoutSeed',
+      name: 'Layout seed',
+      description:
+        'Any number or word. It picks the street grid, block sizes and where each district starts: the same seed and services always give the same city. Change it to reshuffle the city.',
+      defaultValue: D.layoutSeed,
+      category: STABLE,
+      settings: { placeholder: D.layoutSeed },
+    })
     .addCustomEditor({
       id: 'registry',
       path: 'registry',

@@ -40,6 +40,7 @@ export function buildNav(inp: Input): NavGraph {
   const doors: Record<string, number> = {};
   const benches: number[] = [];
   const spurs: { sx: number; sz: number; attach: (station: number) => void }[] = [];
+  const plotById = new Map(inp.plots.map((p) => [p.id, p]));
   for (const b of Object.values(inp.buildings)) {
     spurs.push({
       sx: 0, sz: 0,
@@ -51,9 +52,9 @@ export function buildNav(inp: Input): NavGraph {
     });
     const s = spurs[spurs.length - 1];
     const [dx, dz] = [[0, -1], [1, 0], [0, 1], [-1, 0]][b.facing];
-    const plot = inp.plots.find((p) => p.id === b.plotId)!;
-    s.sx = dx ? plot.x + dx * (1 + RING_INSET) : b.door[0];
-    s.sz = dz ? plot.z + dz * (1 + RING_INSET) : b.door[2];
+    const plot = plotById.get(b.plotId)!;
+    s.sx = dx ? plot.x + dx * (plot.w / 2 + RING_INSET) : b.door[0];
+    s.sz = dz ? plot.z + dz * (plot.d / 2 + RING_INSET) : b.door[2];
   }
   for (const bs of inp.benches) {
     spurs.push({
@@ -93,8 +94,8 @@ export function buildNav(inp: Input): NavGraph {
 
   const eq = (a: number, b: number) => Math.abs(a - b) < 1e-6;
   for (const b of inp.blocks) {
-    const x0 = b.i0 - 0.5 + RING_INSET, x1 = b.i0 + b.size - 0.5 - RING_INSET;
-    const z0 = b.j0 - 0.5 + RING_INSET, z1 = b.j0 + b.size - 0.5 - RING_INSET;
+    const x0 = b.i0 - 0.5 + RING_INSET, x1 = b.i0 + b.w - 0.5 - RING_INSET;
+    const z0 = b.j0 - 0.5 + RING_INSET, z1 = b.j0 + b.d - 0.5 - RING_INSET;
     const inside = (x: number, z: number) => x >= x0 - 1e-6 && x <= x1 + 1e-6 && z >= z0 - 1e-6 && z <= z1 + 1e-6;
     const sides: { fixed: 'x' | 'z'; at: number; ts: number[]; extra: [number, (st: number) => void][] }[] = [
       { fixed: 'z', at: z0, ts: [x0, x1], extra: [] },

@@ -59,15 +59,16 @@ export function buildDecor(inp: Input) {
   for (const p of inp.plots) (plotsByBlock.get(p.blockId) ?? plotsByBlock.set(p.blockId, []).get(p.blockId)!).push(p);
 
   for (const b of inp.blocks) {
-    const ex0 = b.i0 - 0.5, ex1 = b.i0 + b.size - 0.5, ez0 = b.j0 - 0.5, ez1 = b.j0 + b.size - 0.5;
+    const ex0 = b.i0 - 0.5, ex1 = b.i0 + b.w - 0.5, ez0 = b.j0 - 0.5, ez1 = b.j0 + b.d - 0.5;
     ground.push({ kind: 'sidewalk', x0: ex0, z0: ez0, x1: ex1, z1: ez1, y: WALK_Y });
     streetFurniture(b, ex0, ex1, ez0, ez1, put);
     const plots = plotsByBlock.get(b.id) ?? [];
-    const pocketPark = b.filler && hash32(b.id, 13) % 9 === 0 && !plots.some((p) => inp.byPlot.has(p.id));
+    const pocketPark = b.filler && Math.max(b.w, b.d) <= 7 && hash32(b.id, 13) % 9 === 0 && !plots.some((p) => inp.byPlot.has(p.id));
     if (b.park || pocketPark) {
       parkBlock(b, ex0, ex1, ez0, ez1, put, ground, benches);
       continue;
     }
+    if (b.court) courtyard(b.court, put, ground);
     const used = new Map<string, BuildingPlacement>();
     for (const p of plots) {
       const bld = inp.byPlot.get(p.id);
@@ -83,13 +84,13 @@ export function buildDecor(inp: Input) {
         fillers.push(f);
         used.set(p.id, f);
         occupiedPlot(p, f, put, ground);
-      } else if (roll < 0.87 && p.style !== 'residential') {
+      } else if (roll < 0.87 && p.style !== 'residential' && Math.min(p.w, p.d) >= 1.9) {
         parkingLot(p, rngFor(p.id, 34), put, ground);
       } else {
         emptyPlot(p, put, ground, benches);
       }
     }
-    fences(b, plots, used, put);
+    fences(plots, used, put);
   }
 
   for (const [i, j, kind] of inp.map.entries()) {
@@ -99,6 +100,14 @@ export function buildDecor(inp: Input) {
       const tree = PARK_TREES[h % 4];
       put(tree, i + (unit(h) - 0.5) * 0.1, WALK_Y, j + (unit(hashInts(i, j, 12)) - 0.5) * 0.1, unit(h) * 6.28, 0.42 + unit(hashInts(i, j, 13)) * 0.08);
       if (h % 3 === 0) put(BUSHES[h % BUSHES.length], i + 0.28, WALK_Y, j - 0.28, unit(h) * 6.28, 0.7);
+    } else if (kind === 'path') {
+      // Footpath where a street stops short of the next one.
+      ground.push({ kind: 'sidewalk', x0: i - 0.5, z0: j - 0.5, x1: i + 0.5, z1: j + 0.5, y: WALK_Y });
+      ground.push({ kind: 'path', x0: i - 0.5, z0: j - 0.5, x1: i + 0.5, z1: j + 0.5, y: WALK_Y + 0.004 });
+      const h = hashInts(i, j, 14);
+      const alongX = inp.map.get(i - 1, j) === 'road' || inp.map.get(i + 1, j) === 'road';
+      for (const s of [-1, 1]) put(SB('planter'), i + (alongX ? 0 : s * 0.36), WALK_Y, j + (alongX ? s * 0.36 : 0), alongX ? 0 : Q, 0.6);
+      if (h % 2 === 0) put(KK('bench'), i + (alongX ? 0 : 0.3), WALK_Y, j + (alongX ? 0.3 : 0), alongX ? Math.PI : -Q, 1.2);
     } else if (kind === 'island' || kind === 'plaza') {
       ground.push({ kind: 'sidewalk', x0: i - 0.5, z0: j - 0.5, x1: i + 0.5, z1: j + 0.5, y: WALK_Y });
       if (kind === 'plaza') {
@@ -116,31 +125,36 @@ export function buildDecor(inp: Input) {
     const style = p.style;
     const groundKind = style === 'industrial' || industrialKind ? 'concrete' : style === 'residential' ? 'grass' : 'pavement';
     const [fx, fz] = DIR_VEC[b.facing];
+    const hx = p.w / 2, hz = p.d / 2;
     if (groundKind === 'pavement') {
       // Lawn with a paved forecourt wrapping the building and reaching the sidewalk.
-      ground.push({ kind: 'grass', x0: p.x - 1, z0: p.z - 1, x1: p.x + 1, z1: p.z + 1, y: PLOT_Y });
+      ground.push({ kind: 'grass', x0: p.x - hx, z0: p.z - hz, x1: p.x + hx, z1: p.z + hz, y: PLOT_Y });
       const m = 0.16;
-      let x0 = Math.max(p.x - 1, b.cx - b.w / 2 - m), x1 = Math.min(p.x + 1, b.cx + b.w / 2 + m);
-      let z0 = Math.max(p.z - 1, b.cz - b.d / 2 - m), z1 = Math.min(p.z + 1, b.cz + b.d / 2 + m);
-      if (fx > 0) x1 = p.x + 1;
-      if (fx < 0) x0 = p.x - 1;
-      if (fz > 0) z1 = p.z + 1;
-      if (fz < 0) z0 = p.z - 1;
+      let x0 = Math.max(p.x - hx, b.cx - b.w / 2 - m), x1 = Math.min(p.x + hx, b.cx + b.w / 2 + m);
+      let z0 = Math.max(p.z - hz, b.cz - b.d / 2 - m), z1 = Math.min(p.z + hz, b.cz + b.d / 2 + m);
+      if (fx > 0) x1 = p.x + hx;
+      if (fx < 0) x0 = p.x - hx;
+      if (fz > 0) z1 = p.z + hz;
+      if (fz < 0) z0 = p.z - hz;
       ground.push({ kind: 'pavement', x0, z0, x1, z1, y: OVERLAY_Y });
     } else {
-      ground.push({ kind: groundKind, x0: p.x - 1, z0: p.z - 1, x1: p.x + 1, z1: p.z + 1, y: PLOT_Y });
+      ground.push({ kind: groundKind, x0: p.x - hx, z0: p.z - hz, x1: p.x + hx, z1: p.z + hz, y: PLOT_Y });
     }
     const free = freeChecker(p, b);
     const [lx, lz] = [-fz, fx];
+    // Half extents of the plot along the facing and across it.
+    const ha = fx ? hx : hz, hl = fx ? hz : hx;
     const at = (along: number, lat: number): [number, number] => [p.x + fx * along + lx * lat, p.z + fz * along + lz * lat];
-    const backCorners = [at(-0.62, -0.62), at(-0.62, 0.62)];
-    const frontCorners = [at(0.68, -0.7), at(0.68, 0.7)];
-    const sideMid = [at(0, -0.72), at(0, 0.72)];
+    const backCorners = [at(-(ha - 0.38), -(hl - 0.38)), at(-(ha - 0.38), hl - 0.38)];
+    const frontCorners = [at(ha - 0.32, -(hl - 0.3)), at(ha - 0.32, hl - 0.3)];
+    const sideMid = [at(0, -(hl - 0.28)), at(0, hl - 0.28)];
+    // Big yards get a second row of spots halfway back.
+    const yard = ha >= 1.6 ? [at(-ha * 0.35, -(hl - 0.42)), at(-ha * 0.35, hl - 0.42), at(-(ha - 0.38), 0)] : [];
 
-    const frontGap = Math.abs((p.x + fx - b.door[0]) * fx + (p.z + fz - b.door[2]) * fz);
+    const frontGap = Math.abs((p.x + fx * ha - b.door[0]) * fx + (p.z + fz * ha - b.door[2]) * fz);
     if (frontGap > 0.12 && groundKind !== 'pavement') {
       const len = frontGap;
-      const mx = (b.door[0] + p.x + fx) / 2, mz = (b.door[2] + p.z + fz) / 2;
+      const mx = (b.door[0] + p.x + fx * ha) / 2, mz = (b.door[2] + p.z + fz * ha) / 2;
       ground.push({
         kind: 'path',
         x0: mx - (fx ? len / 2 : 0.12), x1: mx + (fx ? len / 2 : 0.12),
@@ -158,11 +172,11 @@ export function buildDecor(inp: Input) {
         else for (let k = 0; k < 3; k++) put(FLOWERS[Math.floor(rnd() * FLOWERS.length)], c[0] + (rnd() - 0.5) * 0.3, PLOT_Y, c[1] + (rnd() - 0.5) * 0.3, rnd() * 6.28, 0.8);
       }
       const lateralHalf = (fx ? b.d : b.w) / 2;
-      const room = 1 - lateralHalf;
+      const room = hl - lateralHalf;
       if (room >= 0.5) {
         const side = rnd() < 0.5 ? -1 : 1;
         const lat = side * (lateralHalf + room / 2);
-        const [x, z] = at(0.5, lat);
+        const [x, z] = at(ha - 0.5, lat);
         if (free([x, z], 0.22)) {
           ground.push({ kind: 'path', x0: x - (fx ? 0.5 : 0.24), x1: x + (fx ? 0.5 : 0.24), z0: z - (fz ? 0.5 : 0.24), z1: z + (fz ? 0.5 : 0.24), y: OVERLAY_Y });
           put(CARS[Math.floor(rnd() * CARS.length)], x, OVERLAY_Y, z, ryFacing(b.facing) + (rnd() < 0.5 ? Math.PI : 0), CAR_SCALE, parked);
@@ -173,7 +187,7 @@ export function buildDecor(inp: Input) {
       if (b.kind === 'database') extras.push(rnd() < 0.5 ? [IN('detail-tank'), 0.32, 0.75] : [IN('detail-tank-large'), 0.42, 0.5]);
       if (b.kind === 'worker') extras.push([IN('chimney-small'), 0.16, 1]);
       if (b.kind === 'collector') extras.push([IN('water-tower'), 0.24, 0.55]);
-      const spots = [...backCorners, ...sideMid, ...frontCorners];
+      const spots = [...backCorners, ...yard, ...sideMid, ...frontCorners];
       for (const [model, r, s] of extras) {
         const c = spots.find((c) => free(c, r));
         if (c) {
@@ -181,7 +195,7 @@ export function buildDecor(inp: Input) {
           spots.splice(spots.indexOf(c), 1);
         }
       }
-      for (const c of spots.slice(0, 3)) {
+      for (const c of spots.slice(0, 3 + yard.length)) {
         if (!free(c, 0.3) || rnd() < 0.35) continue;
         const ry = ryFacing(b.facing) + (rnd() < 0.5 ? Q : 0);
         put(CONTAINERS[Math.floor(rnd() * 3)], c[0], PLOT_Y, c[1], ry, 0.85);
@@ -204,8 +218,8 @@ export function buildDecor(inp: Input) {
 
   /** Two facing rows of three bays, some taken. */
   function parkingLot(p: Plot, rnd: () => number, put: Put, ground: GroundPatch[]) {
-    ground.push({ kind: 'asphalt', x0: p.x - 1, z0: p.z - 1, x1: p.x + 1, z1: p.z + 1, y: PLOT_Y });
-    const d = p.streets[Math.floor(rnd() * 2)];
+    ground.push({ kind: 'asphalt', x0: p.x - p.w / 2, z0: p.z - p.d / 2, x1: p.x + p.w / 2, z1: p.z + p.d / 2, y: PLOT_Y });
+    const d = p.streets[Math.floor(rnd() * p.streets.length)];
     const [fx, fz] = DIR_VEC[d];
     const [lx, lz] = [-fz, fx];
     const at = (along: number, lat: number): [number, number] => [p.x + fx * along + lx * lat, p.z + fz * along + lz * lat];
@@ -227,7 +241,8 @@ export function buildDecor(inp: Input) {
   function emptyPlot(p: Plot, put: Put, ground: GroundPatch[], benches: BenchSpot[]) {
     const rnd = rngFor(p.id, 33);
     const plaza = (p.style === 'downtown' && rnd() < 0.4) || (p.style === 'commercial' && rnd() < 0.2);
-    ground.push({ kind: plaza ? 'pavement' : 'grass', x0: p.x - 1, z0: p.z - 1, x1: p.x + 1, z1: p.z + 1, y: PLOT_Y });
+    const hx = p.w / 2, hz = p.d / 2;
+    ground.push({ kind: plaza ? 'pavement' : 'grass', x0: p.x - hx, z0: p.z - hz, x1: p.x + hx, z1: p.z + hz, y: PLOT_Y });
     const taken: [number, number, number][] = [];
     const room = (x: number, z: number, r: number) => taken.every(([tx, tz, tr]) => Math.hypot(tx - x, tz - z) >= tr + r);
     const add = (model: string, x: number, z: number, r: number, ry: number, s: DecorItem['s']) => {
@@ -238,23 +253,25 @@ export function buildDecor(inp: Input) {
     for (const d of p.streets) {
       if (rnd() < (plaza ? 0.15 : 0.35)) continue;
       const [fx, fz] = DIR_VEC[d];
-      const lat = (rnd() < 0.5 ? -1 : 1) * (0.25 + rnd() * 0.3);
+      const ha = fx ? hx : hz, hl = fx ? hz : hx;
+      const lat = (rnd() < 0.5 ? -1 : 1) * Math.min(hl - 0.4, 0.25 + rnd() * 0.3);
       const [lx, lz] = [-fz, fx];
-      const x = p.x + fx * 0.84 + lx * lat, z = p.z + fz * 0.84 + lz * lat;
+      const x = p.x + fx * (ha - 0.16) + lx * lat, z = p.z + fz * (ha - 0.16) + lz * lat;
       add(KK('bench'), x, z, 0.3, ryFacing(d), 1.3);
-      benches.push({ x: r3(x), z: r3(z), ry: r3(ryFacing(d)), sx: r3(p.x + fx * (1 + RING_INSET) + lx * lat), sz: r3(p.z + fz * (1 + RING_INSET) + lz * lat) });
+      benches.push({ x: r3(x), z: r3(z), ry: r3(ryFacing(d)), sx: r3(p.x + fx * (ha + RING_INSET) + lx * lat), sz: r3(p.z + fz * (ha + RING_INSET) + lz * lat) });
     }
 
     if (plaza) {
       add(NK(rnd() < 0.5 ? 'statue_obelisk' : 'statue_column'), p.x, p.z, 0.3, 0, 0.55);
-      for (const [dx, dz] of [[-0.62, -0.62], [0.62, -0.62], [-0.62, 0.62], [0.62, 0.62]]) {
+      for (const [sx, sz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
+        const dx = sx * (hx - 0.38), dz = sz * (hz - 0.38);
         const x = p.x + dx, z = p.z + dz;
         if (!room(x, z, 0.2)) continue;
         add(SB('planter'), x, z, 0.2, dx * dz > 0 ? 0 : Q, 0.75);
         put(SB('tree-large'), x, PLOT_Y + 0.06, z, rnd() * 6.28, 0.8);
       }
       if (rnd() < 0.6) {
-        const x = p.x + (rnd() - 0.5) * 0.6, z = p.z + 0.45 * (rnd() < 0.5 ? -1 : 1);
+        const x = p.x + (rnd() - 0.5) * 0.6 * hx, z = p.z + 0.45 * hz * (rnd() < 0.5 ? -1 : 1);
         if (room(x, z, 0.2)) add(CM(rnd() < 0.5 ? 'detail-parasol-a' : 'detail-parasol-b'), x, z, 0.2, rnd() * 6.28, 0.9);
       }
       return;
@@ -265,15 +282,16 @@ export function buildDecor(inp: Input) {
     } else if (rnd() < 0.3) {
       add(NK('statue_column'), p.x, p.z, 0.2, 0, 0.45);
     }
-    const n = 3 + Math.floor(rnd() * 3);
+    const area = p.w * p.d;
+    const n = Math.round((3 + Math.floor(rnd() * 3)) * Math.min(2.5, area / 4));
     for (let k = 0, tries = 0; k < n && tries < 30; tries++) {
-      const x = p.x + (rnd() - 0.5) * 1.5, z = p.z + (rnd() - 0.5) * 1.5;
+      const x = p.x + (rnd() - 0.5) * (p.w - 0.5), z = p.z + (rnd() - 0.5) * (p.d - 0.5);
       if (!room(x, z, 0.3)) continue;
       add(PARK_TREES[Math.floor(rnd() * PARK_TREES.length)], x, z, 0.3, rnd() * 6.28, 0.45 + rnd() * 0.15);
       k++;
     }
     for (let k = 0, tries = 0; k < 7 && tries < 30; tries++) {
-      const x = p.x + (rnd() - 0.5) * 1.7, z = p.z + (rnd() - 0.5) * 1.7;
+      const x = p.x + (rnd() - 0.5) * (p.w - 0.3), z = p.z + (rnd() - 0.5) * (p.d - 0.3);
       if (!room(x, z, 0.12)) continue;
       const flower = rnd() < 0.5;
       add(flower ? FLOWERS[Math.floor(rnd() * FLOWERS.length)] : BUSHES[Math.floor(rnd() * BUSHES.length)], x, z, 0.12, rnd() * 6.28, flower ? 0.9 : 0.75);
@@ -285,7 +303,7 @@ export function buildDecor(inp: Input) {
     const inset = 0.5;
     ground.push({ kind: 'grass', x0: ex0 + inset, z0: ez0 + inset, x1: ex1 - inset, z1: ez1 - inset, y: PLOT_Y });
     const rnd = rngFor(b.id, 44);
-    const big = b.size > 5;
+    const big = Math.min(b.w, b.d) > 7;
     const pcx = (ex0 + ex1) / 2, pcz = (ez0 + ez1) / 2;
     const pond = big || rnd() < 0.5;
     const prx = big ? 2.1 + rnd() * 0.7 : pond ? 0.75 + rnd() * 0.2 : 0.42;
@@ -344,17 +362,20 @@ export function buildDecor(inp: Input) {
 type Put = (model: string, x: number, y: number, z: number, ry?: number, s?: DecorItem['s'], into?: DecorItem[]) => void;
 
 function streetFurniture(b: Block, ex0: number, ex1: number, ez0: number, ez1: number, put: Put) {
-  const sides: [Dir, (t: number) => [number, number]][] = [
-    [N, (t) => [ex0 + t, ez0 + CURB_INSET]],
-    [E, (t) => [ex1 - CURB_INSET, ez0 + t]],
-    [S, (t) => [ex1 - t, ez1 - CURB_INSET]],
-    [W, (t) => [ex0 + CURB_INSET, ez1 - t]],
+  const sides: [Dir, number, (t: number) => [number, number]][] = [
+    [N, b.w, (t) => [ex0 + t, ez0 + CURB_INSET]],
+    [E, b.d, (t) => [ex1 - CURB_INSET, ez0 + t]],
+    [S, b.w, (t) => [ex1 - t, ez1 - CURB_INSET]],
+    [W, b.d, (t) => [ex0 + CURB_INSET, ez1 - t]],
   ];
   const green = b.style === 'residential' || b.style === 'commercial';
-  const lamps = b.park ? [2.5, 8.5] : [2.5];
-  const trees = b.park ? [1.5, 3.5, 7.5, 9.5] : [1.0, 4.0];
-  for (const [d, at] of sides) {
+  for (const [d, len, at] of sides) {
     const h = hash32(`${b.id}:${d}`, 9);
+    const lamps: number[] = [];
+    for (let t = 2.5; t <= len - 1.5; t += 6) lamps.push(t);
+    const trees: number[] = [];
+    if (b.park) for (let t = 1.5; t <= len - 1.5; t += 2) (lamps.every((l) => Math.abs(l - t) >= 1) ? trees.push(t) : 0);
+    else for (let t = 1; t <= len - 1; t += 3) trees.push(t);
     for (const t of lamps) {
       const [lx, lz] = at(t);
       put(R(b.style === 'industrial' ? 'light-square' : 'light-curved'), lx, WALK_Y, lz, ryArm(d));
@@ -387,29 +408,55 @@ function streetFurniture(b: Block, ex0: number, ex1: number, ez0: number, ez1: n
 }
 
 /** Shared plot boundaries get one fence when either neighbour is a house garden. */
-function fences(b: Block, plots: Plot[], byPlot: Map<string, BuildingPlacement>, put: Put) {
-  const garden = (p: Plot | undefined) => {
-    const bld = p && byPlot.get(p.id);
-    return !!bld && p!.style === 'residential' && bld.kind !== 'database' && bld.kind !== 'worker' && bld.kind !== 'collector';
+function fences(plots: Plot[], byPlot: Map<string, BuildingPlacement>, put: Put) {
+  const garden = (p: Plot) => {
+    const bld = byPlot.get(p.id);
+    return !!bld && p.style === 'residential' && bld.kind !== 'database' && bld.kind !== 'worker' && bld.kind !== 'collector';
   };
-  const at = (px: number, pz: number) => plots.find((p) => p.x === b.i0 + 1 + px * 2 && p.z === b.j0 + 1 + pz * 2);
   const fenceModel = SB('fence');
-  const seg = 0.5;
-  for (const row of [0, 1]) {
-    if (!garden(at(0, row)) && !garden(at(1, row))) continue;
-    const x = b.i0 + 2, z0 = b.j0 + row * 2;
-    for (let k = 0; k < 4; k++) put(fenceModel, x, PLOT_Y, z0 + seg * (k + 0.5), Q, [1.05, 1, 1]);
+  const eps = 1e-3;
+  for (let a = 0; a < plots.length; a++) {
+    for (let c = a + 1; c < plots.length; c++) {
+      const p = plots[a], q = plots[c];
+      if (!garden(p) && !garden(q)) continue;
+      const touchX = Math.abs(Math.abs(p.x - q.x) - (p.w + q.w) / 2) < eps;
+      const touchZ = Math.abs(Math.abs(p.z - q.z) - (p.d + q.d) / 2) < eps;
+      // Shared edge: perpendicular to x when they touch along x, and its overlap along the other axis.
+      const [lo, hi] = touchX
+        ? [Math.max(p.z - p.d / 2, q.z - q.d / 2), Math.min(p.z + p.d / 2, q.z + q.d / 2)]
+        : touchZ
+          ? [Math.max(p.x - p.w / 2, q.x - q.w / 2), Math.min(p.x + p.w / 2, q.x + q.w / 2)]
+          : [0, 0];
+      if (hi - lo < 0.4) continue;
+      const n = Math.max(1, Math.round((hi - lo) / 0.5));
+      const seg = (hi - lo) / n;
+      const at = touchX ? p.x + (p.x < q.x ? p.w : -p.w) / 2 : p.z + (p.z < q.z ? p.d : -p.d) / 2;
+      for (let k = 0; k < n; k++) {
+        const t = lo + seg * (k + 0.5);
+        if (touchX) put(fenceModel, at, PLOT_Y, t, Q, [1.05 * seg / 0.5, 1, 1]);
+        else put(fenceModel, t, PLOT_Y, at, 0, [1.05 * seg / 0.5, 1, 1]);
+      }
+    }
   }
-  for (const col of [0, 1]) {
-    if (!garden(at(col, 0)) && !garden(at(col, 1))) continue;
-    const z = b.j0 + 2, x0 = b.i0 + col * 2;
-    for (let k = 0; k < 4; k++) put(fenceModel, x0 + seg * (k + 0.5), PLOT_Y, z, 0, [1.05, 1, 1]);
+}
+
+/** Grass and a few trees in the middle of a deep block. */
+function courtyard([x0, z0, x1, z1]: [number, number, number, number], put: Put, ground: GroundPatch[]) {
+  ground.push({ kind: 'grass', x0, z0, x1, z1, y: PLOT_Y });
+  for (let x = x0 + 0.5; x <= x1 - 0.4; x += 0.9) {
+    for (let z = z0 + 0.5; z <= z1 - 0.4; z += 0.9) {
+      const h = hashInts(Math.round(x * 10), Math.round(z * 10), 47);
+      const jx = x + (unit(h) - 0.5) * 0.3, jz = z + (unit(hashInts(h, 1)) - 0.5) * 0.3;
+      const roll = unit(hashInts(h, 2));
+      if (roll < 0.35) put(PARK_TREES[h % PARK_TREES.length], jx, PLOT_Y, jz, unit(h) * 6.28, 0.4 + unit(hashInts(h, 3)) * 0.12);
+      else if (roll < 0.5) put(BUSHES[h % BUSHES.length], jx, PLOT_Y, jz, unit(h) * 6.28, 0.75);
+    }
   }
 }
 
 function freeChecker(p: Plot, b: BuildingPlacement) {
   return ([x, z]: [number, number], r: number) => {
-    if (Math.abs(x - p.x) > 1 - r * 0.6 || Math.abs(z - p.z) > 1 - r * 0.6) return false;
+    if (Math.abs(x - p.x) > p.w / 2 - r * 0.6 || Math.abs(z - p.z) > p.d / 2 - r * 0.6) return false;
     return Math.abs(x - b.cx) >= b.w / 2 + r || Math.abs(z - b.cz) >= b.d / 2 + r;
   };
 }

@@ -82,7 +82,7 @@ waits for *Calm-down delay*, so a flickering metric does not make the city flick
 **Stability.** The panel keeps a first-seen registry of services (name, kind, last tier and whether
 the service was ever traced) per dashboard panel in the browser's local storage. The layout places
 buildings in that order and grows from the previous layout, so a new service never moves an
-existing one, and the same data with the same registry always gives the same city. *Layout
+existing one, and the same data, registry and *Layout seed* always give the same city. *Layout
 stability › Frozen city* stores the registry in the dashboard instead, so every viewer sees the
 same city.
 
@@ -331,6 +331,7 @@ collector 300 ms.
 
 | Option | Meaning |
 |---|---|
+| Layout seed | Any number or word, default `1`. Picks the street grid, block sizes and where each district starts; the same seed and services always give the same city, another seed reshuffles it |
 | Frozen city | The first-seen registry as JSON. Empty: each browser keeps its own. *Freeze current city* copies the live one in |
 
 **Links**
@@ -449,7 +450,7 @@ npm run typecheck
 npm run build
 ```
 
-URL parameters: `seed`, `n` (number of services), `labels` (`off|names|red|incidents`), `auto=1`
+URL parameters: `seed` (layout seed), `data` (seed of the generated services), `n` (number of services), `labels` (`off|names|red|incidents`), `auto=1`
 (auto camera), `shadows`, `ao=1`, `nogui`, `debug=damage` (the damage stages side by side),
 `power=low` (the still city of low power; add `tone=AgX&exposure=1` for the shipped sprites).
 

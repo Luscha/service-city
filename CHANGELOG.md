@@ -3,6 +3,23 @@
 All notable changes to Service City. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [semantic versioning](https://semver.org/).
 
+## 1.4.0 (2026-12-21)
+
+### Changed
+
+- The city is laid out from a seed: double avenues only on the main axes, single streets elsewhere,
+  some dead ends, and blocks and plots sized by district style (tight downtown blocks, long
+  residential rows, big industrial yards). The same seed and services always give the same city.
+  Existing cities are rearranged once by this release; growth stays append-only afterwards.
+- New panel option *Layout seed* (under *Layout stability*, default `1`); changing it reshuffles
+  the city without remounting the panel. In the demo, `?seed=` is the layout seed and `?data=` the
+  seed of the generated services.
+
+### Fixed
+
+- The auto camera pulls back on long transitions and skips street shots at doors next to towers,
+  so the tour no longer clips through buildings.
+
 ## 1.3.3 (2026-12-15)
 
 ### Changed

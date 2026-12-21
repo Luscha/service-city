@@ -4,6 +4,7 @@ import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer
 import { GTAOPass } from 'three/examples/jsm/postprocessing/GTAOPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
+import { normalizeSeed } from '../layout/lattice';
 import { createLayout } from '../layout/layout';
 import type { CityLayout } from '../layout/types';
 import { healthOf, serviceId, type BuildingState, type Dataset, type Service } from '../model/types';
@@ -45,6 +46,8 @@ export interface CityAppOptions {
    * every frame. Fixed for the app's lifetime.
    */
   still?: boolean;
+  /** Seed of the street grid and block patterns (see LayoutOptions.seed). */
+  layoutSeed?: number | string;
 }
 
 /** User camera moves redraw the still frame at most this often (ms). */
@@ -185,9 +188,11 @@ export class CityApp {
   private lastFrame = 0;
 
   private readonly assetBase: string;
+  private layoutSeed: string;
 
   constructor(private container: HTMLElement, opts: CityAppOptions) {
     this.assetBase = opts.assetBase;
+    this.layoutSeed = normalizeSeed(opts.layoutSeed);
     this.lowPower = opts.lowPower ?? false;
     this.still = opts.still ?? false;
     const low = this.lowPower;
@@ -297,44 +302,58 @@ export class CityApp {
    * moves; without it the city is laid out from scratch (still deterministic).
    */
   setDataset(ds: Dataset, grow: boolean): Promise<string[]> {
-    const run = async () => {
-      if (this.disposed) return [];
-      const t0 = performance.now();
-      const layout = createLayout(ds.services, { previous: grow && this.layout ? this.layout : undefined, styles: ds.styles });
-      const t1 = performance.now();
-      this.states = new Map(ds.services.map((s: Service) => [serviceId(s), healthOf(s)]));
-      this.services = new Map(ds.services.map((s) => [serviceId(s), s]));
-      const added = await this.city.update(layout, this.states, grow && !!this.layout && !this.still, this.still && !this.layout ? nextFrame : undefined);
-      if (this.disposed) return [];
-      const ph = this.stillStats.phases;
-      if (!this.layout) {
-        ph.layout = Math.round(t1 - t0);
-        ph.build = Math.round(this.city.buildMs);
-        ph.models = Math.round(performance.now() - t1 - this.city.buildMs);
-      }
-      this.layout = layout;
-      this.dataset = ds;
-      this.env.setBounds(layout.bounds);
-      this.cars.hotspots = Object.values(layout.buildings).map((b) => {
-        const s = ds.services.find((x) => serviceId(x) === b.serviceId);
-        return { x: b.cx, z: b.cz, w: Math.log10(1 + (s?.requestRate ?? 1)) };
-      });
-      await this.cars.setRoads(this.city.roadTiles);
-      if (this.walkers) {
-        this.walkers.setData(layout, ds.edges);
-        if (!grow) this.walkers.prefill();
-      }
-      if (!grow) this.incidents.settle(ds.services);
-      this.fire.prune(this.city.buildings);
-      this.controls.maxDistance = Math.max(layout.bounds.maxX - layout.bounds.minX, layout.bounds.maxZ - layout.bounds.minZ) * 2.4;
-      if (!this.framed || !grow) this.frame();
-      this.framed = true;
-      this.invalidate();
-      return added;
-    };
+    return this.queue(() => this.applyDataset(ds, grow));
+  }
+
+  private queue(run: () => Promise<string[]>): Promise<string[]> {
     const p = this.pending.then(run);
     this.pending = p.catch(() => undefined);
     return p;
+  }
+
+  private async applyDataset(ds: Dataset, grow: boolean): Promise<string[]> {
+    if (this.disposed) return [];
+    const t0 = performance.now();
+    const layout = createLayout(ds.services, { previous: grow && this.layout ? this.layout : undefined, styles: ds.styles, seed: this.layoutSeed });
+    const t1 = performance.now();
+    this.states = new Map(ds.services.map((s: Service) => [serviceId(s), healthOf(s)]));
+    this.services = new Map(ds.services.map((s) => [serviceId(s), s]));
+    const added = await this.city.update(layout, this.states, grow && !!this.layout && !this.still, this.still && !this.layout ? nextFrame : undefined);
+    if (this.disposed) return [];
+    const ph = this.stillStats.phases;
+    if (!this.layout) {
+      ph.layout = Math.round(t1 - t0);
+      ph.build = Math.round(this.city.buildMs);
+      ph.models = Math.round(performance.now() - t1 - this.city.buildMs);
+    }
+    this.layout = layout;
+    this.dataset = ds;
+    this.env.setBounds(layout.bounds);
+    this.cars.hotspots = Object.values(layout.buildings).map((b) => {
+      const s = ds.services.find((x) => serviceId(x) === b.serviceId);
+      return { x: b.cx, z: b.cz, w: Math.log10(1 + (s?.requestRate ?? 1)) };
+    });
+    await this.cars.setRoads(this.city.roadTiles);
+    if (this.walkers) {
+      this.walkers.setData(layout, ds.edges);
+      if (!grow) this.walkers.prefill();
+    }
+    if (!grow) this.incidents.settle(ds.services);
+    this.fire.prune(this.city.buildings);
+    this.controls.maxDistance = Math.max(layout.bounds.maxX - layout.bounds.minX, layout.bounds.maxZ - layout.bounds.minZ) * 2.4;
+    if (!this.framed || !grow) this.frame();
+    this.framed = true;
+    this.invalidate();
+    return added;
+  }
+
+  /** A new seed lays the city out afresh; the same seed again changes nothing. */
+  setLayoutSeed(seed: number | string | undefined): Promise<string[]> {
+    const next = normalizeSeed(seed);
+    if (next === this.layoutSeed) return Promise.resolve([]);
+    this.layoutSeed = next;
+    // The dataset is read when the relayout runs, after any update queued before it.
+    return this.queue(async () => (this.dataset ? this.applyDataset(this.dataset, false) : []));
   }
 
   /**
@@ -377,7 +396,7 @@ export class CityApp {
     const target = new THREE.Vector3((b.minX + b.maxX) / 2, 0, (b.minZ + b.maxZ) / 2);
     // Corners of the built blocks, not of the bounding box: an L-shaped town fills the view.
     const corners = this.layout!.blocks
-      .flatMap((k) => [[k.i0 - 1.5, k.j0 - 1.5], [k.i0 + k.size + 0.5, k.j0 - 1.5], [k.i0 - 1.5, k.j0 + k.size + 0.5], [k.i0 + k.size + 0.5, k.j0 + k.size + 0.5]])
+      .flatMap((k) => [[k.i0 - 1.5, k.j0 - 1.5], [k.i0 + k.w + 0.5, k.j0 - 1.5], [k.i0 - 1.5, k.j0 + k.d + 0.5], [k.i0 + k.w + 0.5, k.j0 + k.d + 0.5]])
       .flatMap(([x, z]) => [new THREE.Vector3(x, 0, z), new THREE.Vector3(x, 1.5, z)]);
     const az = THREE.MathUtils.degToRad(35), el = THREE.MathUtils.degToRad(31);
     const p = new THREE.Vector3();
@@ -941,8 +960,8 @@ export class CityApp {
         const [fx, fz] = DIR_VEC[b.facing];
         const plot = this.layout.plots.find((p) => p.id === b.plotId)!;
         // The street tile just outside the sidewalk in front of the building.
-        const i = Math.round(plot.x + fx * 2 + (fx ? 0 : b.door[0] - plot.x));
-        const j = Math.round(plot.z + fz * 2 + (fz ? 0 : b.door[2] - plot.z));
+        const i = Math.round(plot.x + fx * (plot.w / 2 + 1) + (fx ? 0 : b.door[0] - plot.x));
+        const j = Math.round(plot.z + fz * (plot.d / 2 + 1) + (fz ? 0 : b.door[2] - plot.z));
         for (const off of [0, 1, -1]) {
           if (this.cars.dispatch(id, i + (fx ? 0 : off), j + (fz ? 0 : off), ((b.facing + 2) % 4) as Dir)) break;
         }

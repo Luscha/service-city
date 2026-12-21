@@ -1,5 +1,6 @@
 import type { LabelMode } from '@city/app/labels';
 import type { EffectivePower, PowerMode } from '@city/app/power';
+import { DEFAULT_LAYOUT_SEED } from '@city/layout/lattice';
 import { DEFAULT_THRESHOLDS } from '@city/model/incidents';
 import type { ShadowQuality } from '@city/world/environment';
 import type { TierScale } from './data/mapping';
@@ -31,6 +32,8 @@ export interface CityOptions {
   burnoutSeconds: number;
   calmSeconds: number;
 
+  /** Seed of the street grid, block sizes and district sites; any number or word. */
+  layoutSeed: string;
   /** Frozen first-seen registry (JSON). Empty: each browser keeps its own in localStorage. */
   registry: string;
 
@@ -87,6 +90,7 @@ export const DEFAULT_OPTIONS: CityOptions = {
   roleInventory: '',
   inventoryTraced: '',
   ...DEFAULT_THRESHOLDS,
+  layoutSeed: DEFAULT_LAYOUT_SEED,
   registry: '',
   tracesDatasource: '',
   metricsDatasource: '',

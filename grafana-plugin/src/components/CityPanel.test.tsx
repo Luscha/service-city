@@ -18,6 +18,7 @@ const mockApp = {
   dispose: jest.fn(),
   setDataset: jest.fn((..._a: unknown[]) => Promise.resolve([] as string[])),
   update: jest.fn((..._a: unknown[]) => Promise.resolve([] as string[])),
+  setLayoutSeed: jest.fn((..._a: unknown[]) => Promise.resolve([] as string[])),
   incidents: { thresholds: {}, incidents: new Map() },
   setShadowQuality: jest.fn(),
   setTimeOfDay: jest.fn(),
@@ -296,5 +297,28 @@ describe('CityPanel power mode', () => {
       mockApp.redrawInterval = 2;
       mockApp.maxFps = 0;
     }
+  });
+
+  it('passes the layout seed at mount and applies a new one without remounting', async () => {
+    CityAppMock.mockClear();
+    mockApp.dispose.mockClear();
+    const props = {
+      data: dataOf(LoadingState.Done),
+      options: { ...DEFAULT_OPTIONS, layoutSeed: 'harbour' },
+      width: 600,
+      height: 400,
+      id: 1,
+      timeRange: getDefaultTimeRange(),
+      replaceVariables: (v: string) => v,
+    } as unknown as React.ComponentProps<typeof CityPanel>;
+    let r!: ReturnType<typeof render>;
+    await act(async () => {
+      r = render(<CityPanel {...props} />);
+    });
+    expect(ctorOpts()).toMatchObject({ layoutSeed: 'harbour' });
+    await act(async () => r.rerender(<CityPanel {...props} options={{ ...props.options, layoutSeed: '42' }} />));
+    expect(mockApp.setLayoutSeed).toHaveBeenLastCalledWith('42');
+    expect(CityAppMock).toHaveBeenCalledTimes(1);
+    expect(mockApp.dispose).not.toHaveBeenCalled();
   });
 });

@@ -1,5 +1,5 @@
 // Starts the Vite dev server, drives the app with Playwright and writes screenshots to shots/.
-// Run: node tools/shots.mjs [query-string]   e.g. node tools/shots.mjs "seed=7&n=45"
+// Run: node tools/shots.mjs [query-string]   e.g. node tools/shots.mjs "data=7&n=45&seed=1"
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';

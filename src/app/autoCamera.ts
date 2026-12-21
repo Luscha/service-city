@@ -1,5 +1,4 @@
 import * as THREE from 'three';
-import { blockOrigin } from '../layout/layout';
 import { DIR_VEC, type BuildingPlacement, type CityLayout } from '../layout/types';
 import type { Incident } from '../model/incidents';
 import { mulberry32 } from '../util/hash';
@@ -277,7 +276,8 @@ export class AutoCamera {
     const e = easeInOut(u);
     const travel = from.target.distanceTo(out.target);
     out.target.lerpVectors(from.target, out.target, e);
-    out.radius = Math.exp(THREE.MathUtils.lerp(Math.log(from.radius), Math.log(out.radius), e));
+    // Pulling back on the way lets the lift clear towers even between two close-up shots.
+    out.radius = Math.exp(THREE.MathUtils.lerp(Math.log(from.radius), Math.log(out.radius), e)) * (1 + Math.sin(Math.PI * u) ** 2 * Math.min(1, travel / 12));
     out.azimuth = THREE.MathUtils.lerp(from.azimuth, out.azimuth + track.turns * 2 * Math.PI, e);
     // Long moves arc up and over the town instead of cutting through it.
     let lift = 0;
@@ -354,13 +354,13 @@ export class AutoCamera {
     if (kind === 'district' && L.districts.length) {
       const d = L.districts[Math.floor(this.rnd() * L.districts.length)];
       let x = 0, z = 0;
-      for (const [bx, bz] of d.blocks) {
-        const [i0, j0] = blockOrigin(bx, bz);
-        x += i0 + 2;
-        z += j0 + 2;
+      const blocks = L.blocks.filter((k) => d.blocks.includes(k.id));
+      for (const k of blocks) {
+        x += k.i0 + (k.w - 1) / 2;
+        z += k.j0 + (k.d - 1) / 2;
       }
-      x /= d.blocks.length;
-      z /= d.blocks.length;
+      x /= Math.max(1, blocks.length);
+      z /= Math.max(1, blocks.length);
       const radius = 9 + Math.sqrt(d.blocks.length) * 3;
       const az = az0 + (this.rnd() - 0.5) * 1.2;
       return this.make('district', null, 13, (t, o) => this.orbitPose(o, x, 0.6, z, radius, az + dirSign * 0.05 * t, 0.95));
@@ -387,8 +387,15 @@ export class AutoCamera {
     }
     if (kind === 'street') {
       const list = Object.values(L.buildings);
-      if (list.length) {
-        const bp = list[Math.floor(this.rnd() * list.length)];
+      // The camera swings in low around the door : no lift clears a tower that close.
+      const towers = [...list, ...L.fillers].filter((b) => b.height > 3.2);
+      const open = (bp: BuildingPlacement) => !towers.some((b) => Math.max(0, Math.abs(b.cx - bp.door[0]) - b.w / 2) ** 2 + Math.max(0, Math.abs(b.cz - bp.door[2]) - b.d / 2) ** 2 < 4 ** 2);
+      let bp: BuildingPlacement | undefined;
+      for (let k = 0; k < 12 && list.length && !bp; k++) {
+        const c = list[Math.floor(this.rnd() * list.length)];
+        if (open(c)) bp = c;
+      }
+      if (bp) {
         const [fx, fz] = DIR_VEC[bp.facing];
         const face = Math.atan2(fx, fz);
         const tx = bp.door[0] + fx * 0.15, tz = bp.door[2] + fz * 0.15;

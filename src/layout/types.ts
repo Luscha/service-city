@@ -10,11 +10,11 @@ export type DistrictStyle = 'downtown' | 'commercial' | 'residential' | 'industr
 export interface District {
   namespace: string;
   style: DistrictStyle;
-  /** Claimed blocks in claim order (the first is where the district was born). */
-  blocks: [number, number][];
+  /** Ids of the claimed blocks in claim order (the first is where the district was born). */
+  blocks: string[];
 }
 
-export type TileKind = 'grass' | 'road' | 'block' | 'median' | 'island' | 'park' | 'plaza';
+export type TileKind = 'grass' | 'road' | 'block' | 'median' | 'island' | 'park' | 'plaza' | 'path';
 
 export type RoadShape = 'straight' | 'crossing' | 'bend' | 'tee' | 'cross' | 'end' | 'single';
 
@@ -30,16 +30,20 @@ export interface RoadTile {
 
 export interface Block {
   id: string;
-  /** First tile of the block; it covers x in [i0-0.5, i0+size-0.5]. */
+  /** First tile of the block; it covers x in [i0-0.5, i0+w-0.5] and z in [j0-0.5, j0+d-0.5]. */
   i0: number;
   j0: number;
-  /** Side length in tiles: 5 for district blocks, 11 for park cells. */
-  size: number;
+  /** Size in tiles along x and z. */
+  w: number;
+  d: number;
+  /** Central park, pocket park or plaza: no plots. */
   park: boolean;
-  /** Infill block between districts: background buildings only. */
+  /** No district owns it: background buildings only. */
   filler: boolean;
   namespace: string;
   style: DistrictStyle;
+  /** Courtyard [x0, z0, x1, z1] left in the middle of a deep block. */
+  court?: [number, number, number, number];
 }
 
 export type PlotGround = 'pavement' | 'grass' | 'concrete' | 'asphalt';
@@ -49,11 +53,13 @@ export interface Plot {
   blockId: string;
   namespace: string;
   style: DistrictStyle;
-  /** Plot centre (world units); plots are PLOT x PLOT. */
+  /** Plot centre and size along x and z (world units). */
   x: number;
   z: number;
-  /** Street sides of this corner plot. */
-  streets: [Dir, Dir];
+  w: number;
+  d: number;
+  /** Sides of the plot on the block edge, i.e. facing a street. */
+  streets: Dir[];
 }
 
 export interface BuildingPlacement {
@@ -131,6 +137,10 @@ export interface Bounds {
 }
 
 export interface CityLayout {
+  /** Seed the street grid and block patterns were drawn from. */
+  seed: string;
+  /** Slots with a street pattern, and the style that drew it; kept as the city grows. */
+  zones: [number, number, DistrictStyle][];
   districts: District[];
   blocks: Block[];
   plots: Plot[];
