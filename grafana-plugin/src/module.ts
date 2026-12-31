@@ -3,6 +3,7 @@ import { CityPanel } from './components/CityPanel';
 import { DatasourceEditor } from './components/DatasourceEditor';
 import { PowerEditor } from './components/PowerEditor';
 import { RegistryEditor } from './components/RegistryEditor';
+import { migrateOptions } from './data/migrate';
 import { CityOptions, DEFAULT_OPTIONS as D } from './types';
 
 const DATA = ['Data mapping'];
@@ -196,7 +197,7 @@ export const plugin = new PanelPlugin<CityOptions>(CityPanel).setNoPadding().set
     .addTextInput({
       path: 'linkRateQuery',
       name: 'Request rate link query',
-      description: '${service} is the service name.',
+      description: '${service} is the service name, ${namespace} its namespace label (empty without one).',
       defaultValue: D.linkRateQuery,
       category: LINKS,
       settings: { useTextarea: true, rows: 3 },
@@ -204,6 +205,8 @@ export const plugin = new PanelPlugin<CityOptions>(CityPanel).setNoPadding().set
     .addTextInput({
       path: 'linkErrorQuery',
       name: 'Errors link query',
+      description:
+        "The default shows both parts of a building's error rate: its own spans' error ratio and the failed share of calls into it. ${service} and ${namespace} as above.",
       defaultValue: D.linkErrorQuery,
       category: LINKS,
       settings: { useTextarea: true, rows: 3 },
@@ -370,3 +373,5 @@ export const plugin = new PanelPlugin<CityOptions>(CityPanel).setNoPadding().set
       showIf: (o) => o.traceWalkers,
     });
 });
+
+plugin.setMigrationHandler(migrateOptions);

@@ -29,7 +29,9 @@ through ordinary panel queries, so time range, refresh and permissions all come 
 
 ## Requirements
 
-- Grafana 11.1.0 or later, and a browser with WebGL 2.
+- Grafana 11.1.0 or later, and a browser with WebGL 2. Browsers keep a limited number of WebGL
+  contexts per page (Chrome about 16): with more 3D panels on one dashboard, the panels that lose
+  theirs say so and offer a reload.
 - Tempo's metrics-generator with the `service-graphs` and `span-metrics` processors, writing to
   Prometheus.
 - Optional: a Tempo data source (trace links and walkers), kube-state-metrics (inventory).
@@ -42,8 +44,8 @@ Tempo). Each refId names the query's role; a role may have several queries (`rat
 | refId | Query |
 |---|---|
 | `rate` | `sum by (service, service_namespace, k8s_namespace_name) (rate(traces_spanmetrics_calls_total{span_kind=~"SPAN_KIND_SERVER\|SPAN_KIND_CONSUMER"}[$__range]))` |
-| `errors` | `sum by (service) (rate(traces_spanmetrics_calls_total{span_kind=~"SPAN_KIND_SERVER\|SPAN_KIND_CONSUMER", status_code="STATUS_CODE_ERROR"}[$__range]))` |
-| `p95` | `histogram_quantile(0.95, sum by (service, le) (rate(traces_spanmetrics_latency_bucket{span_kind=~"SPAN_KIND_SERVER\|SPAN_KIND_CONSUMER"}[$__range])))` |
+| `errors` | `sum by (service, service_namespace, k8s_namespace_name) (rate(traces_spanmetrics_calls_total{span_kind=~"SPAN_KIND_SERVER\|SPAN_KIND_CONSUMER", status_code="STATUS_CODE_ERROR"}[$__range]))` |
+| `p95` | `histogram_quantile(0.95, sum by (service, service_namespace, k8s_namespace_name, le) (rate(traces_spanmetrics_latency_bucket{span_kind=~"SPAN_KIND_SERVER\|SPAN_KIND_CONSUMER"}[$__range])))` |
 | `edges` | `sum by (client, server, connection_type) (rate(traces_service_graph_request_total[$__range]))` |
 | `edgeErrors` | `sum by (client, server, connection_type) (rate(traces_service_graph_request_failed_total[$__range]))` |
 | `traces` (optional) | Tempo, TraceQL `{}`, limit 50, table format *Traces* |
@@ -64,18 +66,29 @@ feed a role. Queries named A..F are taken in the order of the table.
 - **Stability**: buildings are placed in first-seen order, stored per browser; *Layout stability ›
   Frozen city* pins that order in the dashboard. *Layout seed* picks the street grid and block
   sizes: change it to reshuffle the city.
+- **Silent services** stay as dark buildings, but only under the dashboard variable values they
+  were seen with: switching e.g. `$namespace` drops the other namespace's buildings, also after a
+  reload, and switching back brings them back on their old plots.
+- **Same name, several namespaces**: a service name that comes with more than one namespace label
+  (`service_namespace`, `k8s_namespace_name` or `namespace`) is one building per namespace. Rows
+  without a namespace label for such a name are never averaged across them: a service-graph edge
+  goes to the namespace of its other end (or of its `client_`/`server_` namespace label, if Tempo
+  adds one), anything else is left out and the tooltip says so. Group `errors` and `p95` by the
+  namespace labels, as above, so they can be told apart.
+- **No data**: when the queries return no series (an empty result, or only a value without
+  labels), the panel says *No data* and every building goes dark; old values and fires are never
+  kept up as live. Query errors show in the panel header as usual.
 
-Hover a building for its RED values and state; click it for *View traces*, *Request rate*, *Errors*
-and *Follow in dashboard*.
+Hover a building for its RED values and state; the tooltip follows new data while it is open. Click
+it for *View traces*, *Request rate*, *Errors* and *Follow in dashboard*. *Request rate* and
+*Errors* open Explore with the same `span_kind` filter as the queries above. *Errors* shows the two
+series the building's error rate is the larger of: `own spans` (its server and consumer spans'
+error ratio) and `calls into it` (the failed share of the service-graph calls into it), so services
+without own spans, such as databases, match too. Link queries take `${service}` and `${namespace}`.
 
 ![Tooltip](https://raw.githubusercontent.com/Luscha/service-city/main/grafana-plugin/src/img/screenshots/tooltip.jpg)
 
-## Installation
-
-Unpack the release zip into Grafana's plugin directory (or mount it at
-`/var/lib/grafana/plugins/luscha-servicecity-panel`). The plugin is not signed yet: allow it with
-`GF_PLUGINS_ALLOW_LOADING_UNSIGNED_PLUGINS=luscha-servicecity-panel` or
-`allow_loading_unsigned_plugins = luscha-servicecity-panel` under `[plugins]` in `grafana.ini`.
+## Documentation
 
 Full documentation, every option and the development setup: the [project README](https://github.com/Luscha/service-city#readme).
 

@@ -3,6 +3,39 @@
 All notable changes to Service City. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [semantic versioning](https://semver.org/).
 
+## 1.5.0 (2026-12-31)
+
+### Changed
+
+- Browser storage keys start with the plugin id (`luscha-servicecity-panel:registry:…` and
+  `luscha-servicecity-panel:rows:…`). The values under the old `service-city:…` keys are moved once
+  on the first load, so existing cities keep their layout.
+- A service name that comes with more than one namespace label is one building per namespace
+  instead of one merged building with averaged health. Service-graph edges, which carry no
+  namespace, go to the namespace of their other end (or of a `client_`/`server_` namespace label);
+  rows that cannot be told apart are left out and the tooltip says so. Cities where every name runs
+  in one namespace keep their layout. The README's `errors` and `p95` queries now group by the
+  namespace labels too.
+- Without an inventory query, silent services stay as dark buildings only under the dashboard
+  variable values they were seen with: switching e.g. `$namespace` drops the other namespace's
+  buildings, also after a reload, and switching back restores them on their old plots. Registries
+  from earlier versions belong to the variable values they are first loaded with.
+- The *Request rate* and *Errors* link queries count only server and consumer spans, like the
+  panel's queries, and *Errors* shows both parts of a building's error rate (`own spans` and
+  `calls into it`), so Explore matches the building. Panels saved with the old default link queries
+  get the new ones; link queries also take `${namespace}`.
+
+### Fixed
+
+- Queries that return no data show *No data* with a hint, and every building goes dark instead of
+  keeping the last values and fires as if they were live. An empty Prometheus result (fields
+  without rows) and a lone value without labels count as no data, not as a service.
+- An open tooltip follows new data instead of keeping the values from when the pointer last moved.
+- Without WebGL the panel says so instead of "An unexpected error happened". When the browser takes
+  back a panel's WebGL context (Chrome keeps about 16 per page) the panel says so, redraws itself
+  if the context comes back, and offers *Reload panel* otherwise.
+- The plugin README no longer has an installation section; the project README keeps it.
+
 ## 1.4.0 (2026-12-21)
 
 ### Changed

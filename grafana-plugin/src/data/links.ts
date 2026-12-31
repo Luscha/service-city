@@ -21,5 +21,8 @@ export function exploreUrl(t: ExploreTarget, range: RawTimeRange, orgId?: number
 
 export const traceQL = (service: string) => `{resource.service.name="${service.replace(/(["\\])/g, '\\$1')}"}`;
 
-export const promQuery = (template: string, service: string) =>
-  template.replace(/\$\{service\}/g, service.replace(/(["\\])/g, '\\$1'));
+const esc = (v: string) => v.replace(/(["\\])/g, '\\$1');
+
+/** ${service} and ${namespace} (the service's namespace label, empty when it has none) in a link query. */
+export const promQuery = (template: string, service: string, namespace = '') =>
+  template.replace(/\$\{service\}/g, () => esc(service)).replace(/\$\{namespace\}/g, () => esc(namespace));

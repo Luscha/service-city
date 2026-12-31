@@ -1,4 +1,5 @@
 import type { RoleRows } from './mapping';
+import { readMigrated, storageKey } from './storage';
 
 /** Bump when RoleRows or the stored envelope changes shape: older caches are then ignored. */
 export const CACHE_VERSION = 1;
@@ -9,16 +10,21 @@ interface Stored {
   v: number;
   /** Epoch ms of the query result the rows came from. */
   t: number;
+  /** Variable scope the rows were queried under (see scopeOf); absent means no variables. */
+  s?: string;
   rows: RoleRows;
 }
 
 const ROLE_KEYS = ['rate', 'errors', 'p95', 'edges', 'edgeErrors', 'inventory', 'tracedInventory'] as const;
 
 export const cacheKey = (dashboardUid: string | undefined, panelId: number | string): string =>
-  `service-city:rows:${dashboardUid || 'no-dashboard'}:${panelId}`;
+  storageKey('rows', dashboardUid, panelId);
 
-/** Last query rows per role, stored per dashboard and panel so the city can be drawn before the first query returns. */
-export function parseCache(text: string | null | undefined, now = Date.now()): RoleRows | null {
+/**
+ * Last query rows per role, stored per dashboard and panel so the city can be drawn before the
+ * first query returns. Rows queried under other variable values are not this city's.
+ */
+export function parseCache(text: string | null | undefined, now = Date.now(), scope = ''): RoleRows | null {
   if (!text) {
     return null;
   }
@@ -27,7 +33,7 @@ export function parseCache(text: string | null | undefined, now = Date.now()): R
     if (s?.v !== CACHE_VERSION || typeof s.t !== 'number' || !s.rows) {
       return null;
     }
-    if (s.t > now + 60_000 || now - s.t > CACHE_MAX_AGE_MS) {
+    if (s.t > now + 60_000 || now - s.t > CACHE_MAX_AGE_MS || (s.s ?? '') !== scope) {
       return null;
     }
     const out: Record<string, unknown> = {};
@@ -53,18 +59,14 @@ export function parseCache(text: string | null | undefined, now = Date.now()): R
   }
 }
 
-export function loadCache(key: string, now = Date.now()): RoleRows | null {
-  try {
-    return parseCache(window.localStorage.getItem(key), now);
-  } catch {
-    return null;
-  }
+export function loadCache(key: string, now = Date.now(), scope = ''): RoleRows | null {
+  return parseCache(readMigrated('rows', key), now, scope);
 }
 
 /** Returns false when the rows are over the size cap or storage is unavailable. */
-export function saveCache(key: string, rows: RoleRows, now = Date.now()): boolean {
+export function saveCache(key: string, rows: RoleRows, now = Date.now(), scope = ''): boolean {
   try {
-    const text = JSON.stringify({ v: CACHE_VERSION, t: now, rows } satisfies Stored);
+    const text = JSON.stringify({ v: CACHE_VERSION, t: now, ...(scope ? { s: scope } : {}), rows } satisfies Stored);
     if (text.length > CACHE_MAX_BYTES) {
       window.localStorage.removeItem(key);
       return false;

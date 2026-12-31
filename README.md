@@ -107,6 +107,9 @@ same city.
 - Optional: a **Tempo data source** for "View traces" and trace walkers.
 - Optional: **kube-state-metrics** in Prometheus for the Kubernetes inventory.
 - A browser with WebGL 2. The panel is a full 3D scene: a dedicated GPU helps with large cities.
+  Without WebGL the panel says so. Browsers keep a limited number of WebGL contexts per page
+  (Chrome about 16); a panel whose context the browser takes back says so, redraws itself if the
+  browser returns it, and otherwise offers *Reload panel*.
 
 ## Installation
 
@@ -188,13 +191,28 @@ similar instead: rename with `label_replace`, and strip pod hash suffixes with a
 `rate` and `edges` alone are enough for a city; the others add health, the inventory adds the
 workloads that do not emit traces.
 
+A service name that comes with more than one namespace label is one building per namespace (until
+1.4.0 they were merged into one, averaging their health). Rows of such a name without a namespace
+label are never averaged across namespaces: a service-graph edge goes to the namespace of its other
+end, or of its own `client_<label>` / `server_<label>` namespace label when Tempo's service graph is
+configured with that dimension; rows that still cannot be told apart are left out, and the tooltip
+of those buildings says so. That is why `errors` and `p95` above group by the namespace labels too;
+queries grouped `by (service)` keep working for names that run in one namespace. When two namespaces
+of a name land in the same district (custom rules), their buildings are labelled `name (namespace)`.
+
+When the queries return no series (an empty result, which Prometheus answers with a frame that has
+fields but no rows, or only a value without labels such as `sum(rate(...))` over nothing), the panel
+says *No data* and every building it knows goes dark: old values and fires are never kept up as
+live data. A failed query shows in the panel header as usual, and the city goes dark too unless
+other queries still return data.
+
 #### RED from the Tempo metrics-generator
 
 | refId | Role | Query |
 |---|---|---|
 | `rate` | requests per second per service (building height) | `sum by (service, service_namespace, k8s_namespace_name) (rate(traces_spanmetrics_calls_total{span_kind=~"SPAN_KIND_SERVER\|SPAN_KIND_CONSUMER"}[$__range]))` |
-| `errors` | failed requests per second (divided by `rate`) | `sum by (service) (rate(traces_spanmetrics_calls_total{span_kind=~"SPAN_KIND_SERVER\|SPAN_KIND_CONSUMER", status_code="STATUS_CODE_ERROR"}[$__range]))` |
-| `p95` | p95 latency, seconds (see *p95 query unit*) | `histogram_quantile(0.95, sum by (service, le) (rate(traces_spanmetrics_latency_bucket{span_kind=~"SPAN_KIND_SERVER\|SPAN_KIND_CONSUMER"}[$__range])))` |
+| `errors` | failed requests per second (divided by `rate`) | `sum by (service, service_namespace, k8s_namespace_name) (rate(traces_spanmetrics_calls_total{span_kind=~"SPAN_KIND_SERVER\|SPAN_KIND_CONSUMER", status_code="STATUS_CODE_ERROR"}[$__range]))` |
+| `p95` | p95 latency, seconds (see *p95 query unit*) | `histogram_quantile(0.95, sum by (service, service_namespace, k8s_namespace_name, le) (rate(traces_spanmetrics_latency_bucket{span_kind=~"SPAN_KIND_SERVER\|SPAN_KIND_CONSUMER"}[$__range])))` |
 | `edges` | service-graph edges, requests per second | `sum by (client, server, connection_type) (rate(traces_service_graph_request_total[$__range]))` |
 | `edgeErrors` | failed edge requests per second | `sum by (client, server, connection_type) (rate(traces_service_graph_request_failed_total[$__range]))` |
 
@@ -261,8 +279,8 @@ groups:
 service:traces_spanmetrics_calls:count_over_time7d
 ```
 
-The panel also keeps the last query rows in the browser (`localStorage`, per dashboard and panel, up
-to 24 h old, under 500 KB) and draws the city from them whenever the panel is loading and has no
+The panel also keeps the last query rows in the browser (`localStorage`, per dashboard, panel and
+dashboard variable values, up to 24 h old, under 500 KB) and draws the city from them whenever the panel is loading and has no
 city yet, marked *cached* until fresh rows replace it in place. Grafana 11 classic dashboards do not
 mount a panel plugin until its first query has returned, so there the cache and the loading text
 only show after an empty or failed first result; the first load is made fast by the short window
@@ -334,13 +352,25 @@ collector 300 ms.
 | Layout seed | Any number or word, default `1`. Picks the street grid, block sizes and where each district starts; the same seed and services always give the same city, another seed reshuffles it |
 | Frozen city | The first-seen registry as JSON. Empty: each browser keeps its own. *Freeze current city* copies the live one in |
 
+Without an inventory query the registry also keeps services that have no data now, as dark
+buildings, but only under the dashboard variable values they were seen with (the variables the
+panel's queries use, e.g. `$namespace`). Switching the variable drops the other value's buildings,
+also after a reload; switching back brings them back on their old plots. Dashboards whose queries
+use no variables keep every known service. A registry from 1.4.0 or earlier is assigned to the
+variable values it is first loaded with after the upgrade.
+
+Browser storage keys start with the plugin id: `luscha-servicecity-panel:registry:<dashboard>:<panel>`
+and `luscha-servicecity-panel:rows:<dashboard>:<panel>`. Values under the keys of 1.4.0 and earlier
+(`service-city:…`) are moved once on the first load, so existing layouts stay as they are.
+
 **Links**
 
 | Option | Default | Meaning |
 |---|---|---|
 | Tempo data source | empty: the first Tempo query's | Optional override for *View traces* and trace walkers. A uid, a name or text with variables, e.g. `Tempo - ${env}` |
 | Prometheus data source | empty: the first Prometheus query's | Optional override for *Request rate* and *Errors*. A uid, a name or text with variables, e.g. `Prometheus - ${env}` |
-| Request rate link query / Errors link query | span metrics, falling back to the service graph | PromQL opened in Explore; `${service}` is the service |
+| Request rate link query | own server and consumer spans, falling back to the service graph | PromQL opened in Explore; `${service}` is the service name, `${namespace}` its namespace label (empty without one) |
+| Errors link query | two series: `own spans` and `calls into it` | The building's error rate is the larger of its own server and consumer spans' error ratio and the failed share of the service-graph calls into it (`traces_service_graph_request_failed_total{server=…}` / `traces_service_graph_request_total{server=…}`); the default shows both, so services without own spans (databases) match too |
 | Dashboard variable | `service` | *Follow in dashboard* sets it to the clicked service |
 
 By default the links and the trace walkers follow the data source of the panel's own queries (the

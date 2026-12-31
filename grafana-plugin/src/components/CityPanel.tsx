@@ -1,8 +1,17 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { css } from '@emotion/css';
 import { LoadingState, type GrafanaTheme2, type PanelProps } from '@grafana/data';
 import { config, getTemplateSrv, locationService } from '@grafana/runtime';
-import { ContextMenu, LoadingPlaceholder, MenuGroup, MenuItem, Spinner, useStyles2, useTheme2 } from '@grafana/ui';
+import {
+  Button,
+  ContextMenu,
+  LoadingPlaceholder,
+  MenuGroup,
+  MenuItem,
+  Spinner,
+  useStyles2,
+  useTheme2,
+} from '@grafana/ui';
 import { CityApp } from '@city/app/cityApp';
 import { CONDITION_LABEL, fmtErr, fmtMs, fmtRate } from '@city/app/format';
 import { decidePower, probePower, type PowerDecision } from '@city/app/power';
@@ -14,12 +23,14 @@ import { frameRows } from '../data/frames';
 import { resolveDatasource, runtimeDeps } from '../data/datasources';
 import { exploreUrl, promQuery, traceQL } from '../data/links';
 import { effectiveOptions } from '../data/power';
-import { mapToDataset, type Mapped, type RoleRows, type ServiceMeta } from '../data/mapping';
+import { hasData, mapToDataset, type Mapped, type RoleRows, type ServiceMeta } from '../data/mapping';
 import { loadRegistry, parseRegistry, registryKey, saveRegistry } from '../data/registry';
 import { framesByRole, isTracedInventory } from '../data/roles';
+import { scopeOf, scopeTag } from '../data/scope';
 import { rulesFor } from '../data/rules';
 import { TraceWalkers } from '../data/traceWalkers';
 import type { CityInstanceState, CityOptions } from '../types';
+import { contextLostMessage, watchContext, webglUnavailableMessage } from './webgl';
 
 declare let __webpack_public_path__: string;
 
@@ -44,23 +55,47 @@ interface Info {
   cond: Condition;
 }
 
-/** A building under the pointer, with its data captured when it was picked. */
+/** The building under the pointer, with its data as of the last pick or data update. */
 interface Pointer extends Info {
+  id: string;
   x: number;
   y: number;
 }
 
+/** A clicked building, with its data captured when the menu opened. */
+interface Menu extends Info {
+  x: number;
+  y: number;
+}
+
+const NO_ROWS: RoleRows = { rate: [], errors: [], p95: [], edges: [], edgeErrors: [] };
+
 type Props = PanelProps<CityOptions> & { onInstanceStateChange?: (state: CityInstanceState) => void };
 
-/** Antialiasing is fixed when the WebGL context is created, so a change of power mode remounts the city. */
+/**
+ * Antialiasing is fixed when the WebGL context is created, so a change of power mode remounts the
+ * city; so does a lost WebGL context, which cannot be drawn into again.
+ */
 export const CityPanel = (props: Props) => {
   const mode = props.options.powerMode ?? 'auto';
   const power = useMemo(() => decidePower(mode, probePower), [mode]);
-  return <City key={power.power} {...props} power={power} />;
+  const [generation, setGeneration] = useState(0);
+  const rebuild = useCallback(() => setGeneration((g) => g + 1), []);
+  return <City key={`${power.power}:${generation}`} {...props} power={power} rebuild={rebuild} />;
 };
 
-const City = (props: Props & { power: PowerDecision }) => {
-  const { data, width, height, id: panelId, timeRange, replaceVariables, onInstanceStateChange, power } = props;
+const City = (props: Props & { power: PowerDecision; rebuild: () => void }) => {
+  const {
+    data,
+    width,
+    height,
+    id: panelId,
+    timeRange,
+    replaceVariables,
+    onInstanceStateChange,
+    power,
+    rebuild,
+  } = props;
   const options = useMemo(() => effectiveOptions(props.options, power.power), [props.options, power.power]);
   const theme = useTheme2();
   const styles = useStyles2(getStyles);
@@ -73,31 +108,48 @@ const City = (props: Props & { power: PowerDecision }) => {
   const lastState = useRef('');
   const [ready, setReady] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [glError, setGlError] = useState<string | null>(null);
+  const [contextLost, setContextLost] = useState(false);
   const [hasCity, setHasCity] = useState(false);
   const [fromCache, setFromCache] = useState(false);
   const [tip, setTip] = useState<Pointer | null>(null);
-  const [menu, setMenu] = useState<Pointer | null>(null);
+  const [menu, setMenu] = useState<Menu | null>(null);
   const down = useRef<{ x: number; y: number } | null>(null);
 
   useEffect(() => {
-    const app = new CityApp(box.current!, {
-      assetBase: assetBase(),
-      pixelRatioCap: options.pixelRatio,
-      lowPower: power.power === 'low',
-      still: power.power === 'low',
-      walkers: {
-        maxWalkers: options.maxWalkers,
-        animHz: options.animHz,
-        lodNear: options.lodNear,
-        lodFar: options.lodFar,
-        shadows: options.walkerShadows,
-      },
-      fire: { budget: options.particleBudget },
-      autoCamera: { enabled: options.autoCamera, resumeAfter: options.autoResume },
-      labels: { mode: options.labels, fontFamily: theme.typography.fontFamily },
-      layoutSeed: options.layoutSeed,
-    });
+    let app: CityApp;
+    try {
+      app = new CityApp(box.current!, {
+        assetBase: assetBase(),
+        pixelRatioCap: options.pixelRatio,
+        lowPower: power.power === 'low',
+        still: power.power === 'low',
+        walkers: {
+          maxWalkers: options.maxWalkers,
+          animHz: options.animHz,
+          lodNear: options.lodNear,
+          lodFar: options.lodFar,
+          shadows: options.walkerShadows,
+        },
+        fire: { budget: options.particleBudget },
+        autoCamera: { enabled: options.autoCamera, resumeAfter: options.autoResume },
+        labels: { mode: options.labels, fontFamily: theme.typography.fontFamily },
+        layoutSeed: options.layoutSeed,
+      });
+    } catch (e) {
+      // The renderer needs the mounted container, so its failure can only surface here.
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setGlError(webglUnavailableMessage(e));
+      return;
+    }
     appRef.current = app;
+    const unwatch = watchContext(app.renderer.domElement, {
+      lost: () => {
+        app.stop();
+        setContextLost(true);
+      },
+      restored: rebuild,
+    });
     // Handle for browser automation (screenshots, perf checks); not part of any API.
     (box.current as HTMLDivElement & { serviceCity?: CityApp }).serviceCity = app;
     box.current!.dataset.serviceCity = '';
@@ -117,6 +169,7 @@ const City = (props: Props & { power: PowerDecision }) => {
       .catch((e) => !cancelled && setError(`Could not load the city assets: ${e?.message ?? e}`));
     return () => {
       cancelled = true;
+      unwatch();
       traceRef.current?.dispose();
       traceRef.current = null;
       app.dispose();
@@ -181,7 +234,7 @@ const City = (props: Props & { power: PowerDecision }) => {
     }),
     [roles, options]
   );
-  const noData = !rows.rate.length && !rows.edges.length && !rows.inventory?.length && !rows.tracedInventory?.length;
+  const noData = useMemo(() => !hasData(rows), [rows]);
   // Whether the panel asks for the data at all, from the request's refIds: an empty answer to a
   // configured panel is a quiet window or a slow backend, not a setup problem.
   const configured = useMemo(() => {
@@ -190,8 +243,25 @@ const City = (props: Props & { power: PowerDecision }) => {
     return r.rate.length + r.edges.length + r.inventory.length > 0;
   }, [data.request, options]);
 
+  const info = (id: string | null | undefined): Info | null => {
+    const app = appRef.current;
+    const s = id ? app?.services.get(id) : undefined;
+    const meta = id ? mappedRef.current?.meta.get(id) : undefined;
+    if (!app || !s || !meta) {
+      return null;
+    }
+    return { s, meta, cond: app.incidents.incidents.get(id!)?.condition ?? 'healthy' };
+  };
+
+  // Resolved on every render: variables change without the options changing.
+  const variableNames = getTemplateSrv()
+    .getVariables()
+    .map((v) => v.name);
+  const scope = scopeTag(scopeOf(data.request?.targets, variableNames, (v) => replaceVariables(v)));
+
   // Data -> dataset; the core diffs it against the running city. Until the first query returns, the
-  // last rows of this panel (if any) draw the city; fresh rows always replace them in place.
+  // last rows of this panel (if any) draw the city; fresh rows always replace them in place. An
+  // answer without data turns every building dark: old values must not pass for live ones.
   useEffect(() => {
     const app = appRef.current;
     const loading = data.state === LoadingState.Loading || data.state === LoadingState.NotStarted;
@@ -200,7 +270,8 @@ const City = (props: Props & { power: PowerDecision }) => {
     }
     const cKey = cacheKey(dashboardUid(), panelId);
     const fresh = !loading && !noData;
-    const source = fresh ? rows : loading && !built.current ? loadCache(cKey) : null;
+    const empty = !loading && noData;
+    const source = fresh ? rows : empty ? NO_ROWS : !built.current ? loadCache(cKey, Date.now(), scope) : null;
     if (!source) {
       return;
     }
@@ -215,13 +286,17 @@ const City = (props: Props & { power: PowerDecision }) => {
         tierMax: options.tierMax,
         latencyUnit: options.latencyUnit,
       },
-      frozen ?? loadRegistry(key)
+      frozen ?? loadRegistry(key),
+      scope
     );
+    if (empty && !built.current && !mapped.dataset.services.length) {
+      return;
+    }
     if (fresh) {
       if (!frozen) {
         saveRegistry(key, mapped.registry);
       }
-      saveCache(cKey, rows);
+      saveCache(cKey, rows, Date.now(), scope);
     }
     mappedRef.current = mapped;
     const ds = mapped.dataset;
@@ -233,10 +308,17 @@ const City = (props: Props & { power: PowerDecision }) => {
       () => undefined
     );
     run.then(
-      () => setHasCity(true),
+      () => {
+        setHasCity(true);
+        // An open tooltip follows the new values (or closes if its building is gone).
+        setTip((t) => {
+          const i = t && info(t.id);
+          return t && i ? { ...t, ...i } : null;
+        });
+      },
       (e) => setError(`City update failed: ${e?.message ?? e}`)
     );
-    setFromCache(!fresh);
+    setFromCache(!fresh && !empty);
     if (!fresh) {
       return;
     }
@@ -265,9 +347,9 @@ const City = (props: Props & { power: PowerDecision }) => {
     panelId,
     onInstanceStateChange,
     power,
+    scope,
   ]);
 
-  // Resolved on every render: variables change without the options changing.
   const deps = runtimeDeps((v) => replaceVariables(v));
   const tempo = resolveDatasource(options.tracesDatasource, 'tempo', data.request?.targets, deps);
   const prom = resolveDatasource(options.metricsDatasource, 'prometheus', data.request?.targets, deps);
@@ -290,23 +372,14 @@ const City = (props: Props & { power: PowerDecision }) => {
     }
   }, [ready, roles, options.traceWalkers, tempoUid, options.traceSample]);
 
-  const info = (id: string | null | undefined): Info | null => {
-    const app = appRef.current;
-    const s = id ? app?.services.get(id) : undefined;
-    const meta = id ? mappedRef.current?.meta.get(id) : undefined;
-    if (!app || !s || !meta) {
-      return null;
-    }
-    return { s, meta, cond: app.incidents.incidents.get(id!)?.condition ?? 'healthy' };
-  };
-
   const onMove = (e: React.PointerEvent) => {
     if (menu || e.buttons) {
       return;
     }
-    const hit = info(appRef.current?.pickAt(e.clientX, e.clientY));
+    const id = appRef.current?.pickAt(e.clientX, e.clientY);
     const r = box.current!.getBoundingClientRect();
-    setTip(hit ? { ...hit, x: e.clientX - r.left, y: e.clientY - r.top } : null);
+    const hit = info(id);
+    setTip(id && hit ? { ...hit, id, x: e.clientX - r.left, y: e.clientY - r.top } : null);
   };
   const onDown = (e: React.PointerEvent) => (down.current = { x: e.clientX, y: e.clientY });
   const onClick = (e: React.MouseEvent) => {
@@ -326,18 +399,21 @@ const City = (props: Props & { power: PowerDecision }) => {
   const failure =
     // eslint-disable-next-line @typescript-eslint/no-deprecated
     data.errors?.[0]?.message ?? data.error?.message ?? 'The query failed.';
-  const queryError = data.state === LoadingState.Error ? failure : null;
-  const emptyHint =
-    noData && data.state === LoadingState.Done
-      ? !configured
-        ? 'No data. The panel needs a query with refId "rate" (or A), "edges" (or D) or "inventory".'
-        : hasCity
-          ? null
-          : 'No data in this time range.'
+  // Grafana shows a failed query in the panel header; the overlay only says why there is no data.
+  const noDataHint =
+    noData && !loading
+      ? data.state === LoadingState.Error
+        ? hasCity
+          ? `${failure} Every building is dark until the queries answer again.`
+          : failure
+        : !configured
+          ? 'The panel needs a query with refId "rate" (or A), "edges" (or D) or "inventory".'
+          : hasCity
+            ? 'The queries returned no series in this time range, so every building is dark. Check the time range, the queries and the data source.'
+            : 'The queries returned no series in this time range. Check the time range, the queries and the data source.'
       : null;
-  const blocking = error ?? queryError ?? emptyHint;
-  const message = blocking ?? rules.error ?? null;
-  const tipInfo = tip;
+  const fatal = glError ?? (contextLost ? contextLostMessage : null) ?? error;
+  const tipInfo = fatal ? null : tip;
   const menuInfo = menu;
   const promUid = prom.ds?.uid ?? '';
   const variable =
@@ -358,7 +434,7 @@ const City = (props: Props & { power: PowerDecision }) => {
         onPointerDown={onDown}
         onClick={onClick}
       />
-      {!hasCity && !blocking && (
+      {!hasCity && !fatal && !noDataHint && (
         <div className={styles.center} data-testid="city-loading">
           <LoadingPlaceholder text="Building the city…" />
         </div>
@@ -373,15 +449,37 @@ const City = (props: Props & { power: PowerDecision }) => {
           {fromCache && <span>cached</span>}
         </div>
       )}
-      {message && <div className={styles.error}>{message}</div>}
+      {noDataHint && !fatal && (
+        <div className={hasCity ? styles.veil : styles.center} data-testid="city-nodata">
+          <div className={styles.noData}>
+            <div className={styles.noDataTitle}>No data</div>
+            <div>{noDataHint}</div>
+          </div>
+        </div>
+      )}
+      {fatal && (
+        <div className={styles.center} data-testid="city-fatal">
+          <div className={styles.noData}>
+            <div>{fatal}</div>
+            {contextLost && !glError && (
+              <Button size="sm" variant="secondary" icon="sync" onClick={rebuild} className={styles.reload}>
+                Reload panel
+              </Button>
+            )}
+          </div>
+        </div>
+      )}
+      {rules.error && !fatal && <div className={styles.error}>{rules.error}</div>}
       {tipInfo && (
         <div
           className={styles.tip}
+          data-testid="city-tooltip"
           style={{ left: Math.min(tip!.x + 14, width - 230), top: Math.min(tip!.y + 14, height - 110) }}
         >
           <div className={styles.tipTitle}>{tipInfo.meta.name}</div>
           <div className={styles.dim}>
             {tipInfo.meta.district} · {tipInfo.meta.kind}
+            {tipInfo.meta.shared && tipInfo.meta.namespace ? ` · namespace ${tipInfo.meta.namespace}` : ''}
           </div>
           {tipInfo.meta.unmonitored ? (
             <div className={styles.dim}>In the inventory, but no service in Tempo reports it.</div>
@@ -395,6 +493,9 @@ const City = (props: Props & { power: PowerDecision }) => {
           <div className={styles.state} data-cond={tipInfo.cond}>
             {CONDITION_LABEL[tipInfo.cond]}
           </div>
+          {tipInfo.meta.unattributed && (
+            <div className={styles.dim}>Some calls name this service without a namespace and are left out.</div>
+          )}
         </div>
       )}
       {menu && menuInfo && (
@@ -437,7 +538,10 @@ const City = (props: Props & { power: PowerDecision }) => {
                       ? exploreUrl(
                           {
                             datasource: { type: 'prometheus', uid: promUid },
-                            query: { expr: promQuery(options.linkRateQuery, menuInfo.meta.name), range: true },
+                            query: {
+                              expr: promQuery(options.linkRateQuery, menuInfo.meta.name, menuInfo.meta.namespace),
+                              range: true,
+                            },
                           },
                           timeRange.raw,
                           config.bootData.user?.orgId
@@ -456,7 +560,10 @@ const City = (props: Props & { power: PowerDecision }) => {
                       ? exploreUrl(
                           {
                             datasource: { type: 'prometheus', uid: promUid },
-                            query: { expr: promQuery(options.linkErrorQuery, menuInfo.meta.name), range: true },
+                            query: {
+                              expr: promQuery(options.linkErrorQuery, menuInfo.meta.name, menuInfo.meta.namespace),
+                              range: true,
+                            },
                           },
                           timeRange.raw,
                           config.bootData.user?.orgId
@@ -508,6 +615,31 @@ const getStyles = (theme: GrafanaTheme2) => ({
     background: theme.colors.background.primary,
     color: theme.colors.text.secondary,
   }),
+  veil: css({
+    position: 'absolute',
+    inset: 0,
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    pointerEvents: 'none',
+    background: 'rgba(0, 0, 0, 0.35)',
+  }),
+  noData: css({
+    maxWidth: 420,
+    padding: theme.spacing(1.5, 2),
+    textAlign: 'center',
+    borderRadius: theme.shape.radius.default,
+    background: theme.colors.background.primary,
+    color: theme.colors.text.secondary,
+    fontSize: theme.typography.bodySmall.fontSize,
+    pointerEvents: 'auto',
+  }),
+  noDataTitle: css({
+    color: theme.colors.text.primary,
+    fontSize: theme.typography.h5.fontSize,
+    marginBottom: theme.spacing(0.5),
+  }),
+  reload: css({ marginTop: theme.spacing(1) }),
   error: css({
     position: 'absolute',
     left: theme.spacing(1),

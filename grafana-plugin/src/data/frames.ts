@@ -8,10 +8,11 @@ export interface Row {
 /**
  * Label/value rows from a Prometheus frame in any of the shapes Grafana produces: one frame per
  * series (labels on the value field, range or instant) or a table (labels as string columns,
- * one "Value" column). Range series contribute their last non-null value.
+ * one "Value" column). Range series contribute their last non-null value. A frame without rows
+ * (how Prometheus answers an empty result: the fields, no values) gives no rows.
  */
 export function frameRows(frame: DataFrame): Row[] {
-  const nums = frame.fields.filter((f) => f.type === FieldType.number);
+  const nums = frame.fields.filter((f) => f.type === FieldType.number && f.values.length > 0);
   const strs = frame.fields.filter((f) => f.type === FieldType.string);
   if (!nums.length) {
     return [];

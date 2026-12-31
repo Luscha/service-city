@@ -69,9 +69,20 @@ export interface CityOptions {
   traceSample: number;
 }
 
-export const DEFAULT_LINK_RATE =
+/** Own spans as the dashboard queries count them: what the service serves, not what it calls. */
+const OWN = 'span_kind=~"SPAN_KIND_SERVER|SPAN_KIND_CONSUMER"';
+
+export const DEFAULT_LINK_RATE = `sum(rate(traces_spanmetrics_calls_total{service="\${service}", ${OWN}}[$__rate_interval])) or sum(rate(traces_service_graph_request_total{server="\${service}"}[$__rate_interval]))`;
+/**
+ * A building's error rate is the worse of its own spans' error ratio and the failed share of the
+ * calls into it (service graph), so the link shows both.
+ */
+export const DEFAULT_LINK_ERRORS = `label_replace((sum(rate(traces_spanmetrics_calls_total{service="\${service}", ${OWN}, status_code="STATUS_CODE_ERROR"}[$__rate_interval])) or vector(0)) / sum(rate(traces_spanmetrics_calls_total{service="\${service}", ${OWN}}[$__rate_interval])), "ratio", "own spans", "", "") or label_replace((sum(rate(traces_service_graph_request_failed_total{server="\${service}"}[$__rate_interval])) or vector(0)) / sum(rate(traces_service_graph_request_total{server="\${service}"}[$__rate_interval])), "ratio", "calls into it", "", "")`;
+
+/** Link defaults of 1.4.0 and earlier: panels saved with them get the new defaults. */
+export const LEGACY_LINK_RATE =
   'sum(rate(traces_spanmetrics_calls_total{service="${service}"}[$__rate_interval])) or sum(rate(traces_service_graph_request_total{server="${service}"}[$__rate_interval]))';
-export const DEFAULT_LINK_ERRORS =
+export const LEGACY_LINK_ERRORS =
   '(sum(rate(traces_spanmetrics_calls_total{service="${service}", status_code="STATUS_CODE_ERROR"}[$__rate_interval])) or vector(0)) / sum(rate(traces_spanmetrics_calls_total{service="${service}"}[$__rate_interval]))';
 
 export const DEFAULT_OPTIONS: CityOptions = {

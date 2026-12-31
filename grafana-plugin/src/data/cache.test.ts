@@ -20,9 +20,26 @@ const KEY = cacheKey('dash', 7);
 beforeEach(() => window.localStorage.clear());
 
 describe('cache', () => {
-  it('uses the registry key scheme, per dashboard and panel', () => {
-    expect(KEY).toBe('service-city:rows:dash:7');
-    expect(cacheKey(undefined, 3)).toBe('service-city:rows:no-dashboard:3');
+  it('uses the registry key scheme, per dashboard and panel, under the plugin id', () => {
+    expect(KEY).toBe('luscha-servicecity-panel:rows:dash:7');
+    expect(cacheKey(undefined, 3)).toBe('luscha-servicecity-panel:rows:no-dashboard:3');
+  });
+
+  it('moves rows stored under the pre-1.5.0 key once', () => {
+    window.localStorage.setItem('service-city:rows:dash:7', JSON.stringify({ v: CACHE_VERSION, t: NOW, rows: rows() }));
+    expect(loadCache(KEY, NOW)!.rate).toEqual(rows().rate);
+    expect(window.localStorage.getItem('service-city:rows:dash:7')).toBeNull();
+    expect(window.localStorage.getItem(KEY)).not.toBeNull();
+  });
+
+  it('only gives back rows of the same variable scope', () => {
+    saveCache(KEY, rows(), NOW, 'ns-a');
+    expect(loadCache(KEY, NOW, 'ns-a')).not.toBeNull();
+    expect(loadCache(KEY, NOW, 'ns-b')).toBeNull();
+    expect(loadCache(KEY, NOW)).toBeNull();
+    saveCache(KEY, rows(), NOW);
+    expect(loadCache(KEY, NOW)).not.toBeNull();
+    expect(loadCache(KEY, NOW, 'ns-a')).toBeNull();
   });
 
   it('round-trips rows, NaN values included', () => {
