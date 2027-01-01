@@ -1,6 +1,6 @@
 {
   "name": "service-city",
-  "version": "1.5.0",
+  "version": "1.5.1",
   "description": "Service City Grafana panel plugin: a Tempo service graph as a living 3D city",
   "license": "AGPL-3.0-or-later",
   "author": "mroggia",
@@ -85,5 +85,9 @@
     "three-bvh-csg": "^0.0.19",
     "three-mesh-bvh": "^0.10.1"
   },
-  "packageManager": "npm@10.9.9"
+  "packageManager": "npm@10.9.9",
+  "overrides": {
+    "parse5": "^8.1.1",
+    "ws": "^8.23.4"
+  }
 }

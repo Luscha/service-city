@@ -3,6 +3,13 @@
 All notable changes to Service City. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [semantic versioning](https://semver.org/).
 
+## 1.5.1 (2027-01-01)
+
+### Fixed
+
+- Test dependencies pinned to patched versions (parse5 8.1.1, ws 8.23.4 through npm overrides), so
+  the plugin lockfile has no high severity advisories. Nothing in the shipped plugin changes.
+
 ## 1.5.0 (2026-12-31)
 
 ### Changed
